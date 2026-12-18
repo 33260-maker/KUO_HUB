@@ -1,4 +1,4 @@
-local KuoHub = loadstring(game:HttpGet("https://raw.githubusercontent.com/33260-maker/KuoHub-new/refs/heads/main/KuoHub-GUI-Beta.lua?token=GHSAT0AAAAAAEQKFMI26XXMMRRQLDAOXXKS2ZEUQPA"))()
+local KuoHub = loadstring(game:HttpGet("https://raw.githubusercontent.com/33260-maker/KuoHub-new/refs/heads/main/KuoHub-GUI-Beta.lua?token=GHSAT0AAAAAAEQKFMI3BCYE4PVAGVVPNCAS2ZEU4DQ"))()
 
 local Window = KuoHub:MakeWindow({
     Title = "Kuo Hub | MM2 [Beta]",
