@@ -1855,11 +1855,11 @@ local player = Players.LocalPlayer
 local Env = getgenv()
 
 local COIN_SPEED = 30        -- slider ด้านล่างปรับค่านี้
-local SAFE_DISTANCE = 40     -- ระยะหลบคนใกล้เหรียญ
+local SAFE_DISTANCE = 15     -- ระยะหลบคนใกล้เหรียญ
 local HOVER_ABOVE_COIN = 2.8 -- ความสูงที่จะไปจอดเหนือเหรียญ (2.5 ~ 3.5)
 local MIN_HEIGHT_ABOVE_FLOOR = 4 -- ความสูงขั้นต่ำเหนือพื้นระหว่างทาง
 local PICKUP_WAIT = 0.15     -- เวลารอเหรียญดูดเข้าตัวต่อจุด
-local FLOOR_CHECK_DEPTH = 25 -- ระยะเช็คว่ามีพื้นใต้เหรียญ
+local FLOOR_CHECK_DEPTH = 15 -- ระยะเช็คว่ามีพื้นใต้เหรียญ
 
 local ROUTE_SIZE = 8         -- จำนวนเหรียญที่วางแผนล่วงหน้าในคิว
 local REPLAN_INTERVAL = 4    -- วางแผนคิวใหม่เมื่อคิวใกล้หมดหลังผ่านไปกี่วินาที
