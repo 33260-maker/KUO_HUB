@@ -50,7 +50,6 @@ local NOCLIP = false
 local AUTO_SHOOT = false  
 local AUTO_KNIFE = false  
 local KILL_AURA = false    
-local MAX_DISTANCE = 1000  
 local AUTO_COIN_COLLECT = false  
 local CHAT_ANNOUNCE = false  
 local Anti_Pling = false  
@@ -1843,32 +1842,61 @@ end
   
 end  
   
--- =========================  
--- 🎯 FIND TARGET  
--- =========================  
-local function getNearestEnemy()  
-local hrp = getHRP()  
-if not hrp then return nil end  
-  
-local closest = nil  
-local distMin = MAX_DISTANCE  
-  
-for _, plr in pairs(Players:GetPlayers()) do  
-if plr ~= player and plr.Character then  
-local root = plr.Character:FindFirstChild("HumanoidRootPart")  
-if root then  
-local dist = (hrp.Position - root.Position).Magnitude  
-if dist < distMin then  
-distMin = dist  
-closest = plr  
-end  
-end  
-end  
-end  
-  
-return closest  
-  
-end    
+
+--==================================================
+-- FIND NEAREST ENEMY
+-- NO DISTANCE LIMIT
+--==================================================
+
+local function getNearestEnemy()
+
+    local hrp = getHRP()
+
+    if not hrp then
+        return nil
+    end
+
+    local closest = nil
+    local distMin = math.huge
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+
+        if plr ~= player and plr.Character then
+
+            local root =
+                plr.Character:FindFirstChild(
+                    "HumanoidRootPart"
+                )
+
+            local humanoid =
+                plr.Character:FindFirstChildOfClass(
+                    "Humanoid"
+                )
+
+            if root and humanoid
+            and humanoid.Health > 0 then
+
+                local dist = (
+                    hrp.Position - root.Position
+                ).Magnitude
+
+                if dist < distMin then
+
+                    distMin = dist
+                    closest = plr
+
+                end
+
+            end
+
+        end
+
+    end
+
+    return closest
+
+end
+
 -- =========================  
 -- 🔁 AUTO KNIFE LOOP (FIX)  
 -- =========================  
