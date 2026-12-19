@@ -1916,7 +1916,7 @@ local root = char and char:FindFirstChild("HumanoidRootPart")
 if not root then continue end  
   
 -- ❗ ปิด Fly ปกติ  
-if flying then  
+if Flying then  
 setFly(false)  
 end  
   
@@ -3012,6 +3012,6 @@ end
 -- KEY  
 UIS.InputBegan:Connect(function(i,g)  
 if not g and i.KeyCode == Enum.KeyCode.F then  
-SetFly(not Flying)  
+setFly(not Flying)  
 end  
 end)
