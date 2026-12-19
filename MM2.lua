@@ -1842,127 +1842,247 @@ task.spawn(function()
   
     end  
 end)
-  
-local TweenService = game:GetService("TweenService")  
-  
-local COIN_SPEED = 30  
-local SAFE_DISTANCE = 40  
-local STUCK_TIME = 1  
-  
-local currentTarget = nil  
-local lastMoveTime = tick()  
-local lastPos = nil  
-  
--- 🔍 หาเหรียญแบบฉลาด (หลบคน)  
-local function getSmartCoin(root)  
-local bestCoin = nil  
-local bestScore = math.huge  
-  
-for _, coin in ipairs(workspace:GetDescendants()) do  
-if (coin.Name == "Coin" or coin.Name == "Coin_Server") and coin:IsA("BasePart") then  
-  
-local dist = (coin.Position - root.Position).Magnitude  
-  
--- 🧠 เช็คศัตรูใกล้เหรียญ  
-local danger = 0  
-for _, plr in ipairs(Players:GetPlayers()) do  
-if plr ~= player and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then  
-local d = (plr.Character.HumanoidRootPart.Position - coin.Position).Magnitude  
-if d < SAFE_DISTANCE then  
-danger = danger + (SAFE_DISTANCE - d)  
-end  
-end  
-end  
-  
--- 🎯 score ต่ำ = ดี  
-local score = dist + (danger * 5)  
-  
-if score < bestScore then  
-bestScore = score  
-bestCoin = coin  
-end  
-  
-end  
-  
-end  
-  
-return bestCoin  
-  
-end  
-  
--- 🚀 Tween Fly (เนียน + กันแบน)  
-local function tweenTo(root, pos)  
-local dist = (root.Position - pos).Magnitude  
-local time = dist / COIN_SPEED  
-  
-local tween = TweenService:Create(  
-root,  
-TweenInfo.new(time, Enum.EasingStyle.Linear),  
-{CFrame = CFrame.new(pos)}  
-)  
-  
-tween:Play()  
-return tween  
-  
-end  
-  
--- 🔥 LOOP  
-task.spawn(function()  
-while task.wait(0.01) do  
-if not AUTO_COIN_COLLECT then continue end  
-  
-local char = player.Character  
-local root = char and char:FindFirstChild("HumanoidRootPart")  
-if not root then continue end  
-  
--- ❗ ปิด Fly ปกติ  
-if Flying then  
-setFly(false)  
-end  
-  
--- 🎯 ล็อคเป้าหมาย  
-if not currentTarget or not currentTarget.Parent then  
-currentTarget = getSmartCoin(root)  
-end  
-  
-if not currentTarget then continue end  
-  
-local targetPos = currentTarget.Position + Vector3.new(0, 2, 0)  
-  
--- 🚀 Tween ไปหา  
-local tween = tweenTo(root, targetPos)  
-  
--- 🧠 Anti Stuck  
-local startTime = tick()  
-lastPos = root.Position  
-  
-while tween.PlaybackState == Enum.PlaybackState.Playing do  
-task.wait(0.01)  
-  
-if not AUTO_COIN_COLLECT then  
-tween:Cancel()  
-break  
-end  
-  
--- 🧱 ติด = วาร์ป  
-if (root.Position - lastPos).Magnitude < 1 then  
-if tick() - startTime > STUCK_TIME then  
-root.CFrame = CFrame.new(targetPos)  
-break  
-end  
-else  
-startTime = tick()  
-lastPos = root.Position  
-end  
-  
-end  
-  
--- 🔄 รีเซ็ตเป้าหมาย  
-currentTarget = nil  
-  
-end  
-  
-end)  
+
+--==================================================
+-- AUTO COIN COLLECT (FIXED: เสถียร ไม่บินลอยเกิน ลดโดนเตะ)
+--==================================================
+
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+
+local COIN_SPEED = 30        -- slider "Coin Collect Speed" ด้านล่างปรับค่านี้อยู่
+local SAFE_DISTANCE = 40     -- ระยะหลบคนใกล้เหรียญ
+local REACH_DIST = 3.2       -- ระยะห่างที่ถือว่าถึงเหรียญ
+local PICKUP_WAIT = 0.15     -- หยุดให้เหรียญดูดเข้าตัว (วินาที)
+local MAX_CLIMB = 18         -- ไต่ขึ้นสูงสุดต่อเป้าหมาย (studs) กันพุ่งขึ้นฟ้า
+local FLOOR_CHECK_DEPTH = 20 -- เช็คว่ามีพื้นอยู่ไม่เกินระยะนี้ใต้เหรียญ
+
+local currentTarget = nil
+local reachTime = nil
+local coinCache = {}
+local lastCoinScan = 0
+
+local wasActive = false
+
+-- หา Part ของเหรียญจริง (เฉพาะ Coin_Server ไม่เอาเหรียญตกแต่ง)
+local function getCoinPart(obj)
+    if obj.Name ~= "Coin_Server" then return nil end
+    if obj:IsA("BasePart") then return obj end
+    return obj:FindFirstChild("Coin") or obj:FindFirstChildWhichIsA("BasePart", true)
+end
+
+-- ตรวจว่าใต้เหรียญมีพื้น (กันเหรียญลอยสูงผิดปกติ/ล็อบบี้)
+local function hasFloorBelow(coinPos)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { player.Character }
+
+    local result = workspace:Raycast(
+        coinPos + Vector3.new(0, 1, 0),
+        Vector3.new(0, -(FLOOR_CHECK_DEPTH + 1), 0),
+        params
+    )
+    return result ~= nil
+end
+
+-- สแกนเหรียญเฉพาะตอนครบเวลา (ไม่สแกนถี่ทุกเฟรม)
+local function scanCoins()
+    coinCache = {}
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        local part = getCoinPart(obj)
+        if part and part.Parent and part.Transparency < 1 then
+            table.insert(coinCache, part)
+        end
+    end
+    lastCoinScan = tick()
+end
+
+local function findBestCoin(root)
+    local now = tick()
+    if now - lastCoinScan > 1 then
+        scanCoins()
+    end
+
+    local bestCoin = nil
+    local bestScore = math.huge
+
+    for i = #coinCache, 1, -1 do
+        local coin = coinCache[i]
+        if not (coin and coin.Parent) then
+            table.remove(coinCache, i)
+        else
+            local pos = coin.Position
+            local dist = (pos - root.Position).Magnitude
+
+            -- เช็คพื้นข้างล่างเหรียญเฉพาะตัวที่ไกลพอสมควร (ประหยัดทรัพยากร)
+            if hasFloorBelow(pos) then
+                -- หลบผู้เล่นอื่นใกล้เหรียญแบบเดิม
+                local danger = 0
+                for _, plr in ipairs(Players:GetPlayers()) do
+                    if plr ~= player and plr.Character then
+                        local otherRoot = plr.Character:FindFirstChild("HumanoidRootPart")
+                        if otherRoot then
+                            local d = (otherRoot.Position - pos).Magnitude
+                            if d < SAFE_DISTANCE then
+                                danger = danger + (SAFE_DISTANCE - d)
+                            end
+                        end
+                    end
+                end
+
+                local score = dist + (danger * 5)
+                if score < bestScore then
+                    bestScore = score
+                    bestCoin = coin
+                end
+            end
+        end
+    end
+
+    return bestCoin
+end
+
+local function setSelfCollision(char, state)
+    for _, v in ipairs(char:GetDescendants()) do
+        if v:IsA("BasePart") then
+            v.CanCollide = state
+        end
+    end
+end
+
+local function startCoinMode(char, root, humanoid)
+    -- ปิด Fly ปกติก่อน (ถ้าเปิดอยู่)
+    if Flying then
+        pcall(function() setFly(false) end)
+    end
+
+    if humanoid then
+        humanoid.AutoRotate = false
+        humanoid.PlatformStand = true
+    end
+
+    setSelfCollision(char, false)
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+
+    currentTarget = nil
+    reachTime = nil
+    scanCoins()
+end
+
+local function stopCoinMode(char, humanoid)
+    currentTarget = nil
+    reachTime = nil
+
+    if humanoid then
+        humanoid.PlatformStand = false
+        humanoid.AutoRotate = true
+        if NOCLIP ~= true then
+            humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
+    end
+
+    if char and NOCLIP ~= true then
+        setSelfCollision(char, true)
+    end
+end
+
+RunService.Heartbeat:Connect(function(dt)
+    local char = player.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+
+    -- จัดการตอนเริ่มเปิด / ตอนปิด toggle
+    if AUTO_COIN_COLLECT and not wasActive then
+        wasActive = true
+        if char and root and humanoid then
+            startCoinMode(char, root, humanoid)
+        end
+    elseif not AUTO_COIN_COLLECT and wasActive then
+        wasActive = false
+        stopCoinMode(char, humanoid)
+    end
+
+    if not AUTO_COIN_COLLECT then return end
+    if not (char and root and humanoid) then return end
+
+    -- กันแรงดึงและ collision ตลอดเวลาที่เปิดอยู่
+    if not humanoid.PlatformStand then
+        humanoid.PlatformStand = true
+    end
+    setSelfCollision(char, false)
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+
+    -- รักษาเป้าหมายเดิม
+    if currentTarget and not currentTarget.Parent then
+        currentTarget = nil
+        reachTime = nil
+    end
+
+    if not currentTarget then
+        currentTarget = findBestCoin(root)
+        reachTime = nil
+        if not currentTarget then return end
+    end
+
+    local coinPos = currentTarget.Position
+
+    -- จุดที่จะไป: ชิดเหรียญพอให้ touch ติด (ยกสูงแค่ 1 stud ไม่ใช่ 2) และจำกัดการไต่ขึ้นสูง
+    local targetY = math.min(coinPos.Y + 1, root.Position.Y + MAX_CLIMB)
+    local targetPos = Vector3.new(coinPos.X, targetY, coinPos.Z)
+
+    local toTarget = targetPos - root.Position
+    local dist = toTarget.Magnitude
+
+    local newPos
+    if dist <= REACH_DIST then
+        -- ถึงเหรียญแล้ว: ไปยืนทับตำแหน่งเหรียญแบบนุ่มๆ แล้วรอให้ดูดเข้า
+        if not reachTime then reachTime = tick() end
+
+        local toCoin = (coinPos - root.Position)
+        newPos = (toCoin.Magnitude > 0.5)
+            and (root.Position + toCoin.Unit * math.min(toCoin.Magnitude, COIN_SPEED * dt))
+            or root.Position
+
+        -- รอครบเวลาแล้วยังไม่หาย = อาจเป็นเหรียญที่เก็บไม่ได้ ข้ามไปตัวถัดไป
+        if tick() - reachTime > PICKUP_WAIT + 1.5 then
+            currentTarget = nil
+            reachTime = nil
+            return
+        elseif tick() - reachTime > PICKUP_WAIT then
+            currentTarget = nil
+            reachTime = nil
+            return
+        end
+    else
+        -- เคลื่อนที่แบบต่อเนื่อง ไม่วาร์ป ไม่มี overshoot
+        local step = math.min(COIN_SPEED * dt, dist)
+        newPos = root.Position + (toTarget / dist) * step
+    end
+
+    -- หมุนตัวให้ตั้งตรงเสมอ (ไม่พลิก/ไม่มุดหัวลงพื้น)
+    local flatLook = Vector3.new(toTarget.X, 0, toTarget.Z)
+    if flatLook.Magnitude < 0.05 then
+        local look = root.CFrame.LookVector
+        flatLook = Vector3.new(look.X, 0, look.Z)
+        if flatLook.Magnitude < 0.05 then flatLook = Vector3.new(0, 0, -1) end
+    end
+
+    root.CFrame = CFrame.lookAt(newPos, newPos + flatLook.Unit)
+end)
+
+-- กัน PlatformStand ค้างเมื่อตาย/เกิดใหม่
+player.CharacterAdded:Connect(function(newChar)
+    currentTarget = nil
+    reachTime = nil
+    task.wait(0.3)
+    local hum = newChar:FindFirstChildOfClass("Humanoid")
+    if hum and not AUTO_COIN_COLLECT then
+        hum.PlatformStand = false
+    end
+end)
   
 -- =========================  
 -- 📢 CHAT ANNOUNCE (FIXED)  
