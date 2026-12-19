@@ -595,6 +595,11 @@ local function GetPlayerRole(plr)
     return RoleCache[plr.Name] or "Innocent"
 end
 
+function getRole(plr)
+    if not plr then return "Innocent" end
+    return GetPlayerRole(plr)
+end
+
 --==================================================
 -- GET ROLE DATA
 --==================================================
