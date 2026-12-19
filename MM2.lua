@@ -1844,103 +1844,56 @@ task.spawn(function()
 end)
 
 --==================================================
--- AUTO COIN COLLECT (FIXED: เสถียร ไม่บินลอยเกิน ลดโดนเตะ)
+-- AUTO COIN COLLECT: TWEEN + ROUTE PLANNER
 --==================================================
 
+local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 local Players = game:GetService("Players")
+
 local player = Players.LocalPlayer
+local Env = getgenv()
 
-local COIN_SPEED = 30        -- slider "Coin Collect Speed" ด้านล่างปรับค่านี้อยู่
+local COIN_SPEED = 30        -- slider ด้านล่างปรับค่านี้
 local SAFE_DISTANCE = 40     -- ระยะหลบคนใกล้เหรียญ
-local REACH_DIST = 3.2       -- ระยะห่างที่ถือว่าถึงเหรียญ
-local PICKUP_WAIT = 0.15     -- หยุดให้เหรียญดูดเข้าตัว (วินาที)
-local MAX_CLIMB = 18         -- ไต่ขึ้นสูงสุดต่อเป้าหมาย (studs) กันพุ่งขึ้นฟ้า
-local FLOOR_CHECK_DEPTH = 20 -- เช็คว่ามีพื้นอยู่ไม่เกินระยะนี้ใต้เหรียญ
+local HOVER_ABOVE_COIN = 2.8 -- ความสูงที่จะไปจอดเหนือเหรียญ (2.5 ~ 3.5)
+local MIN_HEIGHT_ABOVE_FLOOR = 4 -- ความสูงขั้นต่ำเหนือพื้นระหว่างทาง
+local PICKUP_WAIT = 0.15     -- เวลารอเหรียญดูดเข้าตัวต่อจุด
+local FLOOR_CHECK_DEPTH = 25 -- ระยะเช็คว่ามีพื้นใต้เหรียญ
 
-local currentTarget = nil
-local reachTime = nil
-local coinCache = {}
-local lastCoinScan = 0
+local ROUTE_SIZE = 8         -- จำนวนเหรียญที่วางแผนล่วงหน้าในคิว
+local REPLAN_INTERVAL = 4    -- วางแผนคิวใหม่เมื่อคิวใกล้หมดหลังผ่านไปกี่วินาที
 
-local wasActive = false
+-- กัน Loop เก่าซ้อนเวลากดสลับหรือ Execute ซ้ำ
+Env.KuoCoinSession = (Env.KuoCoinSession or 0) + 1
+local session = Env.KuoCoinSession
 
--- หา Part ของเหรียญจริง (เฉพาะ Coin_Server ไม่เอาเหรียญตกแต่ง)
+local route = {}
+local lastPlanTime = 0
+local currentTween = nil
+local runningNow = false
+local trackedChar = nil
+
+--==================================================
+-- UTILITIES
+--==================================================
+
 local function getCoinPart(obj)
     if obj.Name ~= "Coin_Server" then return nil end
     if obj:IsA("BasePart") then return obj end
     return obj:FindFirstChild("Coin") or obj:FindFirstChildWhichIsA("BasePart", true)
 end
 
--- ตรวจว่าใต้เหรียญมีพื้น (กันเหรียญลอยสูงผิดปกติ/ล็อบบี้)
-local function hasFloorBelow(coinPos)
+local function raycastFloor(pos, depth)
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances = { player.Character }
 
-    local result = workspace:Raycast(
-        coinPos + Vector3.new(0, 1, 0),
-        Vector3.new(0, -(FLOOR_CHECK_DEPTH + 1), 0),
+    return workspace:Raycast(
+        pos + Vector3.new(0, 3, 0),
+        Vector3.new(0, -(depth or 60), 0),
         params
     )
-    return result ~= nil
-end
-
--- สแกนเหรียญเฉพาะตอนครบเวลา (ไม่สแกนถี่ทุกเฟรม)
-local function scanCoins()
-    coinCache = {}
-    for _, obj in ipairs(workspace:GetDescendants()) do
-        local part = getCoinPart(obj)
-        if part and part.Parent and part.Transparency < 1 then
-            table.insert(coinCache, part)
-        end
-    end
-    lastCoinScan = tick()
-end
-
-local function findBestCoin(root)
-    local now = tick()
-    if now - lastCoinScan > 1 then
-        scanCoins()
-    end
-
-    local bestCoin = nil
-    local bestScore = math.huge
-
-    for i = #coinCache, 1, -1 do
-        local coin = coinCache[i]
-        if not (coin and coin.Parent) then
-            table.remove(coinCache, i)
-        else
-            local pos = coin.Position
-            local dist = (pos - root.Position).Magnitude
-
-            -- เช็คพื้นข้างล่างเหรียญเฉพาะตัวที่ไกลพอสมควร (ประหยัดทรัพยากร)
-            if hasFloorBelow(pos) then
-                -- หลบผู้เล่นอื่นใกล้เหรียญแบบเดิม
-                local danger = 0
-                for _, plr in ipairs(Players:GetPlayers()) do
-                    if plr ~= player and plr.Character then
-                        local otherRoot = plr.Character:FindFirstChild("HumanoidRootPart")
-                        if otherRoot then
-                            local d = (otherRoot.Position - pos).Magnitude
-                            if d < SAFE_DISTANCE then
-                                danger = danger + (SAFE_DISTANCE - d)
-                            end
-                        end
-                    end
-                end
-
-                local score = dist + (danger * 5)
-                if score < bestScore then
-                    bestScore = score
-                    bestCoin = coin
-                end
-            end
-        end
-    end
-
-    return bestCoin
 end
 
 local function setSelfCollision(char, state)
@@ -1951,139 +1904,279 @@ local function setSelfCollision(char, state)
     end
 end
 
-local function startCoinMode(char, root, humanoid)
-    -- ปิด Fly ปกติก่อน (ถ้าเปิดอยู่)
-    if Flying then
-        pcall(function() setFly(false) end)
+local function getDangerScore(pos)
+    local danger = 0
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player and plr.Character then
+            local otherRoot = plr.Character:FindFirstChild("HumanoidRootPart")
+            if otherRoot then
+                local d = (otherRoot.Position - pos).Magnitude
+                if d < SAFE_DISTANCE then
+                    danger = danger + (SAFE_DISTANCE - d)
+                end
+            end
+        end
     end
-
-    if humanoid then
-        humanoid.AutoRotate = false
-        humanoid.PlatformStand = true
-    end
-
-    setSelfCollision(char, false)
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.AssemblyAngularVelocity = Vector3.zero
-
-    currentTarget = nil
-    reachTime = nil
-    scanCoins()
+    return danger
 end
 
-local function stopCoinMode(char, humanoid)
-    currentTarget = nil
-    reachTime = nil
+--==================================================
+-- 1. ROUTE PLANNER (วางแผนลำดับเหรียญล่วงหน้า)
+--==================================================
 
-    if humanoid then
-        humanoid.PlatformStand = false
-        humanoid.AutoRotate = true
-        if NOCLIP ~= true then
-            humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+local function planRoute(root)
+    local candidates = {}
+
+    -- ดึงเฉพาะเหรียญที่ยังอยู่จริงและมีพื้นรอง (ไม่ลอยฟ้า/ไม่หลุดแมป)
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        local part = getCoinPart(obj)
+        if part and part.Parent then
+            local pos = part.Position
+            -- ไม่เอาเหรียญที่ต่ำกว่าตัวเรามากเกินไป (กันไล่ลงเหว/ใต้แมป)
+            if pos.Y >= root.Position.Y - 20 and raycastFloor(pos, FLOOR_CHECK_DEPTH) then
+                table.insert(candidates, part)
+            end
         end
     end
 
+    local planned = {}
+    local cursor = root.Position -- เริ่มเดินทางจากตำแหน่งปัจจุบันของเรา
+
+    -- หาเส้นทางสั้นที่สุดแบบ Nearest-Neighbor ทีละจุดลงคิว
+    for _ = 1, ROUTE_SIZE do
+        local bestIdx = nil
+        local bestCost = math.huge
+
+        for i, coin in ipairs(candidates) do
+            local pos = coin.Position
+            local dist = (pos - cursor).Magnitude
+            local cost = dist + (getDangerScore(pos) * 2)
+
+            if cost < bestCost then
+                bestCost = cost
+                bestIdx = i
+            end
+        end
+
+        if not bestIdx then break end
+
+        local chosen = table.remove(candidates, bestIdx)
+        table.insert(planned, chosen)
+        cursor = chosen.Position -- จุดถัดไปของแผนจะอ้างอิงจากเหรียญตัวนี้
+    end
+
+    return planned
+end
+
+--==================================================
+-- 2. TWEEN CONTROLLER (พร้อม Timeout + กันต่ำกว่าพื้น)
+--==================================================
+
+local function cancelCurrentTween()
+    if currentTween then
+        pcall(function() currentTween:Cancel() end)
+        currentTween = nil
+    end
+end
+
+local function moveTo(root, targetPos)
+    cancelCurrentTween()
+
+    local dist = (targetPos - root.Position).Magnitude
+    local duration = math.max(0.05, dist / math.max(COIN_SPEED, 5))
+
+    -- หันหน้าไปตามทิศทางการบินแนวราบ ไม่พลิกตัว
+    local dir = Vector3.new(targetPos.X - root.Position.X, 0, targetPos.Z - root.Position.Z)
+    if dir.Magnitude < 0.05 then
+        local look = root.CFrame.LookVector
+        dir = Vector3.new(look.X, 0, look.Z)
+    end
+    if dir.Magnitude < 0.05 then dir = Vector3.new(0, 0, -1) end
+    dir = dir.Unit
+
+    local goalCF = CFrame.lookAt(targetPos, targetPos + dir)
+    local tween = TweenService:Create(
+        root,
+        TweenInfo.new(duration, Enum.EasingStyle.Linear),
+        { CFrame = goalCF }
+    )
+    currentTween = tween
+    tween:Play()
+
+    local deadline = tick() + duration + 1.5
+    while tween.PlaybackState == Enum.PlaybackState.Playing do
+        task.wait(0.03)
+
+        if not AUTO_COIN_COLLECT or session ~= Env.KuoCoinSession then
+            tween:Cancel()
+            return false
+        end
+
+        if not (root and root.Parent) then
+            tween:Cancel()
+            return false
+        end
+
+        -- ชั้นนิรภัย: ห้ามจมต่ำกว่าระดับพื้นตลอดเวลาที่ Tween เล่น
+        local floorHit = raycastFloor(root.Position, 60)
+        if floorHit then
+            local minY = floorHit.Position.Y + MIN_HEIGHT_ABOVE_FLOOR
+            if root.Position.Y < minY then
+                tween:Cancel()
+                local p = root.Position
+                root.CFrame = root.CFrame - p + Vector3.new(p.X, minY, p.Z)
+                return false
+            end
+        end
+
+        if tick() > deadline then
+            tween:Cancel()
+            return false
+        end
+    end
+
+    return tween.PlaybackState == Enum.PlaybackState.Completed
+end
+
+--==================================================
+-- 3. PHYSICS HOLD (คอยถือร่างให้ไม่ตก/ไม่ชนระหว่าง Tween)
+--==================================================
+
+local holdConn
+holdConn = RunService.Heartbeat:Connect(function()
+    if session ~= Env.KuoCoinSession then
+        holdConn:Disconnect()
+        return
+    end
+    if not (AUTO_COIN_COLLECT and runningNow) then return end
+
+    local char = player.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not (root and hum) then return end
+
+    if not hum.PlatformStand then hum.PlatformStand = true end
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    setSelfCollision(char, false)
+end)
+
+local function stopAndCleanup()
+    runningNow = false
+    cancelCurrentTween()
+    route = {}
+
+    local char = player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then
+        hum.PlatformStand = false
+        hum.AutoRotate = true
+        hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+    end
     if char and NOCLIP ~= true then
         setSelfCollision(char, true)
     end
 end
 
-RunService.Heartbeat:Connect(function(dt)
-    local char = player.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-
-    -- จัดการตอนเริ่มเปิด / ตอนปิด toggle
-    if AUTO_COIN_COLLECT and not wasActive then
-        wasActive = true
-        if char and root and humanoid then
-            startCoinMode(char, root, humanoid)
-        end
-    elseif not AUTO_COIN_COLLECT and wasActive then
-        wasActive = false
-        stopCoinMode(char, humanoid)
-    end
-
-    if not AUTO_COIN_COLLECT then return end
-    if not (char and root and humanoid) then return end
-
-    -- กันแรงดึงและ collision ตลอดเวลาที่เปิดอยู่
-    if not humanoid.PlatformStand then
-        humanoid.PlatformStand = true
-    end
-    setSelfCollision(char, false)
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.AssemblyAngularVelocity = Vector3.zero
-
-    -- รักษาเป้าหมายเดิม
-    if currentTarget and not currentTarget.Parent then
-        currentTarget = nil
-        reachTime = nil
-    end
-
-    if not currentTarget then
-        currentTarget = findBestCoin(root)
-        reachTime = nil
-        if not currentTarget then return end
-    end
-
-    local coinPos = currentTarget.Position
-
-    -- จุดที่จะไป: ชิดเหรียญพอให้ touch ติด (ยกสูงแค่ 1 stud ไม่ใช่ 2) และจำกัดการไต่ขึ้นสูง
-    local targetY = math.min(coinPos.Y + 1, root.Position.Y + MAX_CLIMB)
-    local targetPos = Vector3.new(coinPos.X, targetY, coinPos.Z)
-
-    local toTarget = targetPos - root.Position
-    local dist = toTarget.Magnitude
-
-    local newPos
-    if dist <= REACH_DIST then
-        -- ถึงเหรียญแล้ว: ไปยืนทับตำแหน่งเหรียญแบบนุ่มๆ แล้วรอให้ดูดเข้า
-        if not reachTime then reachTime = tick() end
-
-        local toCoin = (coinPos - root.Position)
-        newPos = (toCoin.Magnitude > 0.5)
-            and (root.Position + toCoin.Unit * math.min(toCoin.Magnitude, COIN_SPEED * dt))
-            or root.Position
-
-        -- รอครบเวลาแล้วยังไม่หาย = อาจเป็นเหรียญที่เก็บไม่ได้ ข้ามไปตัวถัดไป
-        if tick() - reachTime > PICKUP_WAIT + 1.5 then
-            currentTarget = nil
-            reachTime = nil
-            return
-        elseif tick() - reachTime > PICKUP_WAIT then
-            currentTarget = nil
-            reachTime = nil
-            return
-        end
-    else
-        -- เคลื่อนที่แบบต่อเนื่อง ไม่วาร์ป ไม่มี overshoot
-        local step = math.min(COIN_SPEED * dt, dist)
-        newPos = root.Position + (toTarget / dist) * step
-    end
-
-    -- หมุนตัวให้ตั้งตรงเสมอ (ไม่พลิก/ไม่มุดหัวลงพื้น)
-    local flatLook = Vector3.new(toTarget.X, 0, toTarget.Z)
-    if flatLook.Magnitude < 0.05 then
-        local look = root.CFrame.LookVector
-        flatLook = Vector3.new(look.X, 0, look.Z)
-        if flatLook.Magnitude < 0.05 then flatLook = Vector3.new(0, 0, -1) end
-    end
-
-    root.CFrame = CFrame.lookAt(newPos, newPos + flatLook.Unit)
+player.CharacterAdded:Connect(function()
+    trackedChar = nil
+    route = {}
 end)
 
--- กัน PlatformStand ค้างเมื่อตาย/เกิดใหม่
-player.CharacterAdded:Connect(function(newChar)
-    currentTarget = nil
-    reachTime = nil
-    task.wait(0.3)
-    local hum = newChar:FindFirstChildOfClass("Humanoid")
-    if hum and not AUTO_COIN_COLLECT then
-        hum.PlatformStand = false
+--==================================================
+-- 4. MAIN ROUTE EXECUTION LOOP
+--==================================================
+
+task.spawn(function()
+    while session == Env.KuoCoinSession do
+        task.wait(0.05)
+
+        if not AUTO_COIN_COLLECT then
+            if runningNow then
+                stopAndCleanup()
+            end
+        else
+            local char = player.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+            if char and root and hum then
+                -- เริ่มรอบใหม่ หรือตายเกิดใหม่ -> ตั้งค่าตัวละครและวางแผนใหม่
+                if not runningNow or trackedChar ~= char then
+                    runningNow = true
+                    trackedChar = char
+
+                    if Flying then pcall(function() setFly(false) end) end
+                    hum.PlatformStand = true
+                    hum.AutoRotate = false
+                    setSelfCollision(char, false)
+
+                    route = planRoute(root)
+                    lastPlanTime = tick()
+                end
+
+                -- เอาเหรียญที่ถูกเก็บไปแล้ว/หายไป ออกจากคิวล่วงหน้า
+                for i = #route, 1, -1 do
+                    local p = route[i]
+                    if not (p and p.Parent) then
+                        table.remove(route, i)
+                    end
+                end
+
+                -- วางแผนใหม่เมื่อคิวหมด หรือคิวเหลือน้อยแล้วครบเวลา
+                if #route == 0 or (#route <= 2 and tick() - lastPlanTime >= REPLAN_INTERVAL) then
+                    route = planRoute(root)
+                    lastPlanTime = tick()
+                end
+
+                local target = route[1]
+                if target and target.Parent then
+                    local coinPos = target.Position
+                    local hoverPos = Vector3.new(coinPos.X, coinPos.Y + HOVER_ABOVE_COIN, coinPos.Z)
+
+                    local fl = raycastFloor(hoverPos, FLOOR_CHECK_DEPTH)
+                    if fl then
+                        hoverPos = Vector3.new(hoverPos.X, math.max(hoverPos.Y, fl.Position.Y + MIN_HEIGHT_ABOVE_FLOOR), hoverPos.Z)
+                    end
+
+                    -- เฟส 1: บินแนวราบไปเหนือเหรียญก่อน (ไม่ตัดเฉียงมุดพื้น)
+                    local abovePos = Vector3.new(hoverPos.X, math.max(root.Position.Y, hoverPos.Y), hoverPos.Z)
+                    local horizDist = (Vector2.new(abovePos.X, abovePos.Z) - Vector2.new(root.Position.X, root.Position.Z)).Magnitude
+                    if horizDist > 4 then
+                        moveTo(root, abovePos)
+                    end
+
+                    -- เฟส 2: ลงแนวดิ่งไปเหนือเหรียญเพื่อให้ touch ติด
+                    if AUTO_COIN_COLLECT and target.Parent and session == Env.KuoCoinSession then
+                        moveTo(root, hoverPos)
+
+                        -- รอให้ระบบเหรียญเก็บเข้า backpack
+                        local waitStart = tick()
+                        while tick() - waitStart < PICKUP_WAIT do
+                            if not AUTO_COIN_COLLECT or session ~= Env.KuoCoinSession then break end
+                            task.wait(0.03)
+                        end
+                    end
+
+                    -- เก็บเสร็จ (หรือพยายามแล้ว) -> ตัดออกจากคิว ไปคิวถัดไป
+                    if route[1] == target then
+                        table.remove(route, 1)
+                    end
+                else
+                    task.wait(0.2)
+                end
+            else
+                task.wait(0.2)
+            end
+        end
+    end
+
+    -- ถ้า session เปลี่ยน (Execute ใหม่) ให้หยุดและคืนค่าให้เรียบร้อย
+    if runningNow then
+        stopAndCleanup()
     end
 end)
-  
+
 -- =========================  
 -- 📢 CHAT ANNOUNCE (FIXED)  
 -- =========================  
