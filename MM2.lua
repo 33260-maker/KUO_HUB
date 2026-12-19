@@ -1,4 +1,4 @@
-local KuoHub = loadstring(game:HttpGet("https://raw.githubusercontent.com/33260-maker/KuoHub-new/refs/heads/main/KuoHub-GUI-Beta.lua?token=GHSAT0AAAAAAEQKFMI3BCYE4PVAGVVPNCAS2ZEU4DQ"))()
+local KuoHub = loadstring(game:HttpGet("https://raw.githubusercontent.com/33260-maker/ITKuo/refs/heads/main/KuoHub-GUI.lua"))()
 
 local Window = KuoHub:MakeWindow({
     Title = "Kuo Hub | MM2 [Beta]",
@@ -17,6 +17,8 @@ local Home = Window:Tab("Home")
 local Combat = Window:MakeTab({"Combat","sword"})  
 
 local Info = Window:MakeTab({"System","history"})
+
+local Fling =Window:MakeTab({"Fling","apple"})
 
 local Setting = Window:MakeTab({"Setting", "Settings"})
   
@@ -2334,7 +2336,7 @@ end)
 Info:Section("📌 KuoHub Information | ข้อมูลสคริปต์")
 
 Info:Button({
-Title = "📅 Last Update | อัปเดตล่าสุด :17/12/2026",
+Title = "📅 Last Update | อัปเดตล่าสุด :20/12/2026",
 Callback = function()
 end
 })
@@ -2346,7 +2348,7 @@ end
 })
 
 Info:Button({
-Title = "⚡ Script Version | เวอร์ชันสคริปต์ : v10.1 FUTURISTIC",
+Title = "⚡ Script Version | เวอร์ชันสคริปต์ : v11.2 ultra+",
 Callback = function()
 end
 })
@@ -2356,6 +2358,249 @@ Title = "🛠 Status : ✔️| สถานะ : Stable✔️",
 Callback = function()
 end
 })
+
+-- =========================  
+-- Fling  
+-- =========================  
+
+local Players = game:GetService('Players')
+local ReplicatedStorage = game:GetService('ReplicatedStorage')
+
+local p = Players.LocalPlayer
+local GetPlayerData = ReplicatedStorage:FindFirstChild('GetPlayerData', true)
+
+local FlingActive = false
+local FlingAllActive = false
+local flingSession = 0 -- ตัวนับเซสชัน ใช้ยกเลิกการฟลิงระหว่างทาง
+
+getgenv().OldPos = nil
+getgenv().FPDH = workspace.FallenPartsDestroyHeight
+
+local function SkidFling(g, sessionId)
+    local h = p.Character
+    local i = h and h:FindFirstChildOfClass('Humanoid')
+    local j = i and i.RootPart
+    local k = g.Character
+
+    --// ตรวจสอบทุกอย่างก่อน ถ้าไม่ผ่านให้ออกทันที (ยังไม่แตะกล้อง)
+    if not (h and i and j and k) then return end
+
+    local l = k:FindFirstChildOfClass('Humanoid')
+    local m = l and l.RootPart
+    local n = k:FindFirstChild('Head')
+
+    if not l or l.Health <= 0 then return end
+    if not m or not m.Parent then return end
+    if l.Sit then return end
+    if not k:FindFirstChildWhichIsA('BasePart') then return end
+
+    local o = k:FindFirstChildOfClass('Accessory')
+    local q = o and o:FindFirstChild('Handle')
+
+    --// ผ่านการตรวจสอบแล้ว ค่อยเปลี่ยนกล้อง
+    if j.Velocity.Magnitude < 50 then
+        getgenv().OldPos = j.CFrame
+    end
+
+    if n then
+        workspace.CurrentCamera.CameraSubject = n
+    elseif q then
+        workspace.CurrentCamera.CameraSubject = q
+    else
+        workspace.CurrentCamera.CameraSubject = l
+    end
+
+    local function r(part, offset, rot)
+        j.CFrame = CFrame.new(part.Position) * offset * rot
+        h:SetPrimaryPartCFrame(CFrame.new(part.Position) * offset * rot)
+        j.Velocity = Vector3.new(9e7, 9e7 * 10, 9e7)
+        j.RotVelocity = Vector3.new(9e8, 9e8, 9e8)
+    end
+
+    local function spin(part)
+        local duration, startTime, rot = 2, tick(), 0
+
+        repeat
+            -- หยุดทันทีถ้า: กด Stop / เซสชันเปลี่ยน / เป้าหมายตาย / ตัวเราไม่พร้อม
+            if not FlingActive or flingSession ~= sessionId then break end
+            if not (part and part.Parent and l and l.Health > 0 and j and j.Parent) then break end
+
+            if part.Velocity.Magnitude < 50 then
+                rot = rot + 100
+
+                r(part, CFrame.new(0, 1.5, 0) + l.MoveDirection * part.Velocity.Magnitude / 1.25, CFrame.Angles(math.rad(rot), 0, 0))
+                task.wait()
+                r(part, CFrame.new(0, -1.5, 0) + l.MoveDirection * part.Velocity.Magnitude / 1.25, CFrame.Angles(math.rad(rot), 0, 0))
+                task.wait()
+                r(part, CFrame.new(0, 1.5, 0) + l.MoveDirection * part.Velocity.Magnitude / 1.25, CFrame.Angles(math.rad(rot), 0, 0))
+                task.wait()
+                r(part, CFrame.new(0, -1.5, 0) + l.MoveDirection * part.Velocity.Magnitude / 1.25, CFrame.Angles(math.rad(rot), 0, 0))
+                task.wait()
+                r(part, CFrame.new(0, 1.5, 0) + l.MoveDirection, CFrame.Angles(math.rad(rot), 0, 0))
+                task.wait()
+                r(part, CFrame.new(0, -1.5, 0) + l.MoveDirection, CFrame.Angles(math.rad(rot), 0, 0))
+                task.wait()
+            else
+                r(part, CFrame.new(0, 1.5, l.WalkSpeed), CFrame.Angles(math.rad(90), 0, 0))
+                task.wait()
+                r(part, CFrame.new(0, -1.5, -l.WalkSpeed), CFrame.Angles(0, 0, 0))
+                task.wait()
+                r(part, CFrame.new(0, 1.5, l.WalkSpeed), CFrame.Angles(math.rad(90), 0, 0))
+                task.wait()
+                r(part, CFrame.new(0, -1.5, 0), CFrame.Angles(math.rad(90), 0, 0))
+                task.wait()
+                r(part, CFrame.new(0, -1.5, 0), CFrame.Angles(0, 0, 0))
+                task.wait()
+                r(part, CFrame.new(0, -1.5, 0), CFrame.Angles(math.rad(90), 0, 0))
+                task.wait()
+                r(part, CFrame.new(0, -1.5, 0), CFrame.Angles(0, 0, 0))
+                task.wait()
+            end
+        until tick() > startTime + duration
+    end
+
+    workspace.FallenPartsDestroyHeight = 0 / 0
+
+    local bv = Instance.new('BodyVelocity')
+    bv.Parent = j
+    bv.Velocity = Vector3.new(0, 0, 0)
+    bv.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+
+    i:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+
+    if m then
+        spin(m)
+    elseif n then
+        spin(n)
+    elseif q then
+        spin(q)
+    end
+
+    bv:Destroy()
+    i:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+
+    workspace.CurrentCamera.CameraSubject = i
+
+    -- คืนตำแหน่งเฉพาะตอนยังอยู่ในเซสชันเดิม (กันการวนลูปคืนตำแหน่งซ้ำ)
+    if getgenv().OldPos and flingSession == sessionId then
+        local restoreStart = tick()
+
+        repeat
+            j.CFrame = getgenv().OldPos * CFrame.new(0, 0.5, 0)
+            h:SetPrimaryPartCFrame(getgenv().OldPos * CFrame.new(0, 0.5, 0))
+            i:ChangeState('GettingUp')
+
+            for _, v in pairs(h:GetChildren())do
+                if v:IsA('BasePart') then
+                    v.Velocity, v.RotVelocity = Vector3.new(), Vector3.new()
+                end
+            end
+
+            task.wait()
+        until (j.Position - getgenv().OldPos.p).Magnitude < 25 or tick() > restoreStart + 3
+
+        workspace.FallenPartsDestroyHeight = getgenv().FPDH
+    end
+end
+
+local function setStatus() end
+local function idleLater() end
+
+local function FlingByRole(role)
+    if FlingActive then
+        return
+    end
+
+    local target
+    local success, data = pcall(function()
+        return GetPlayerData:InvokeServer()
+    end)
+
+    if success and data then
+        for _, plr in pairs(Players:GetPlayers())do
+            if plr ~= p and plr:GetAttribute('Alive') == true then
+                local info = data[plr.Name]
+                if info and info.Role == role then
+                    target = plr
+                    break
+                end
+            end
+        end
+    end
+
+    if not target then
+        return
+    end
+
+    flingSession = flingSession + 1
+    local sid = flingSession
+    FlingActive = true
+
+    task.spawn(function()
+        pcall(SkidFling, target, sid)
+        FlingActive = false
+
+        if workspace.CurrentCamera and p.Character then
+            workspace.CurrentCamera.CameraSubject = p.Character:FindFirstChildOfClass('Humanoid')
+        end
+    end)
+end
+
+local function FlingAll()
+    if FlingActive then
+        return
+    end
+
+    --// เก็บรายชื่อเหยื่อล่วงหน้า ตรวจสอบความพร้อมตั้งแต่ตอนนี้
+    local victims = {}
+    for _, plr in pairs(Players:GetPlayers())do
+        if plr ~= p and plr:GetAttribute('Alive') == true and plr.Character
+            and plr.Character:FindFirstChildOfClass('Humanoid')
+            and plr.Character:FindFirstChildOfClass('Humanoid').Health > 0
+            and plr.Character:FindFirstChild('HumanoidRootPart') then
+            table.insert(victims, plr)
+        end
+    end
+
+    if #victims == 0 then
+        return
+    end
+
+    flingSession = flingSession + 1
+    local sid = flingSession
+    FlingActive = true
+    FlingAllActive = true
+
+    task.spawn(function()
+        for index, plr in ipairs(victims)do
+            -- หยุดทันทีถ้ากด Stop
+            if not FlingAllActive or flingSession ~= sid then break end
+
+            -- ตรวจว่าตัวเองยังพร้อมฟลิง
+            if not (p.Character and p.Character:FindFirstChildOfClass('Humanoid')
+                and p.Character:FindFirstChildOfClass('Humanoid').RootPart) then
+                break
+            end
+
+            pcall(SkidFling, plr, sid)
+
+            task.wait(0.6)
+        end
+
+        FlingActive = false
+        FlingAllActive = false
+
+        if workspace.CurrentCamera and p.Character then
+            workspace.CurrentCamera.CameraSubject = p.Character:FindFirstChildOfClass('Humanoid')
+        end
+    end)
+end
+
+local function StopFling()
+    flingSession = flingSession + 1 -- ยกเลิกลูปทุกเซสชันที่กำลังทำงาน
+    FlingActive = false
+    FlingAllActive = false
+end
 
 -- =========================  
 -- UI  
@@ -2436,6 +2681,42 @@ Callback = function(v)
 applyInvisible(v)  
 end  
 })  
+
+Fling:Toggle({
+    Title = "Fling Murderer",
+    Desc = "ปลิงผู้เล่นที่เป็นฆาตกร",
+    Callback = function(v)
+        if v then
+            FlingByRole("Murderer")
+        else
+            StopFling()
+        end
+    end
+})
+
+Fling:Toggle({
+    Title = "Fling Sheriff",
+    Desc = "ปลิงผู้เล่นที่เป็นนายอำเภอ",
+    Callback = function(v)
+        if v then
+            FlingByRole("Sheriff")
+        else
+            StopFling()
+        end
+    end
+})
+
+Fling:Toggle({
+    Title = "Fling All Players",
+    Desc = "ปลิงผู้เล่นทั้งหมด",
+    Callback = function(v)
+        if v then
+            FlingAll()
+        else
+            StopFling()
+        end
+    end
+})
 
 -- Toggle แยกต่างหากใน Tab Setting
 Setting:Toggle({
