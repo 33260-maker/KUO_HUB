@@ -1447,9 +1447,9 @@ end
 end  
 end)  
   
--- =========================  
--- AIMLOCK  
--- =========================  
+--==================================================
+-- KUO AIMLOCK + FOV (FIXED - ล็อคตามแบบที่ได้ผลจริง)
+--==================================================
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -1462,75 +1462,33 @@ LOCK_TARGET = LOCK_TARGET or nil
 
 local FOV_CONFIG = {
     Enabled = true,
-
     Scale = 0.18,
     MinRadius = 45,
     MaxRadius = 180,
-
     Thickness = 2,
     Color = Color3.fromRGB(170, 0, 255),
     Transparency = 1,
     Filled = false,
     NumSides = 64,
 
-    -- 1 = ล็อคตรงทันที, 0.2~0.5 = ค่อยๆ เลื่อนกล้อง (สมูทขึ้น)
-    Smooth = 1,
+    -- false = ล็อคฆาตกรได้ทุกตำแหน่ง (แบบโค้ดที่คุณลองแล้วล็อคติด)
+    -- true  = ล็อคเฉพาะฆาตกรที่อยู่ในวง FOV เท่านั้น
+    LockInsideFOVOnly = false,
 
-    -- ล็อคส่วนไหน: "Head" หรือ "HumanoidRootPart"
+    -- ล็อคส่วนไหน: "Head" (เล็งหัว) หรือ "HumanoidRootPart"
     AimPart = "Head",
 }
 
 --==================================================
--- CLEANUP PREVIOUS FOV + AIMLOCK
+-- CLEANUP รอบเก่า กันวาดซ้ำ/ล็อคซ้อน
 --==================================================
 
 if Env.KuoFOVCleanup then
-    pcall(function()
-        Env.KuoFOVCleanup()
-    end)
-end
-
--- กัน binding เก่าค้างจากรอบก่อน
-pcall(function()
-    RunService:UnbindFromRenderStep("KuoAimlockLock")
-end)
-
---==================================================
--- ROLE HELPER (ใช้ getRole ที่แก้ไว้, กัน nil)
---==================================================
-
-local function GetRoleSafe(plr)
-    if type(getRole) == "function" then
-        local ok, role = pcall(getRole, plr)
-        if ok then
-            return role
-        end
-    end
-    return nil
+    pcall(function() Env.KuoFOVCleanup() end)
 end
 
 --==================================================
--- CALCULATE RESPONSIVE RADIUS
---==================================================
-
-local function CalculateFOVRadius()
-    local cam = workspace.CurrentCamera
-    if not cam then
-        return FOV_CONFIG.MinRadius
-    end
-
-    local viewport = cam.ViewportSize
-    local shortestSide = math.min(viewport.X, viewport.Y)
-
-    return math.clamp(
-        shortestSide * FOV_CONFIG.Scale,
-        FOV_CONFIG.MinRadius,
-        FOV_CONFIG.MaxRadius
-    )
-end
-
---==================================================
--- CREATE FOV CIRCLE
+-- FOV CIRCLE
 --==================================================
 
 local FOVCircle = Drawing.new("Circle")
@@ -1542,9 +1500,14 @@ FOVCircle.Color = FOV_CONFIG.Color
 FOVCircle.Transparency = FOV_CONFIG.Transparency
 FOVCircle.Filled = FOV_CONFIG.Filled
 
---==================================================
--- CHECK TARGET INSIDE FOV
---==================================================
+local function CalculateFOVRadius()
+    local cam = workspace.CurrentCamera
+    if not cam then return FOV_CONFIG.MinRadius end
+
+    local viewport = cam.ViewportSize
+    local shortestSide = math.min(viewport.X, viewport.Y)
+    return math.clamp(shortestSide * FOV_CONFIG.Scale, FOV_CONFIG.MinRadius, FOV_CONFIG.MaxRadius)
+end
 
 local function IsInsideFOV(worldPosition)
     local cam = workspace.CurrentCamera
@@ -1553,154 +1516,70 @@ local function IsInsideFOV(worldPosition)
     local screenPos, visible = cam:WorldToViewportPoint(worldPosition)
     if not visible then return false end
 
-    local center = Vector2.new(
-        cam.ViewportSize.X / 2,
-        cam.ViewportSize.Y / 2
-    )
-    local targetPos = Vector2.new(screenPos.X, screenPos.Y)
-
-    return (targetPos - center).Magnitude <= CalculateFOVRadius()
+    local center = Vector2.new(cam.ViewportSize.X / 2, cam.ViewportSize.Y / 2)
+    return (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude <= CalculateFOVRadius()
 end
 
 --==================================================
--- VALIDATE TARGET (ใช้ได้ทั้ง lock ใหม่และเช็ค lock เดิม)
+-- หาเป้าหมายฆาตกร (ใช้ getRole ตัวเดียวกับที่คุณล็อคติด)
 --==================================================
 
-local function IsValidMurdererTarget(root)
-    if not (root and root.Parent) then return false end
-
-    local char = root.Parent
-    local humanoid = char:FindFirstChildOfClass("Humanoid")
-    if not humanoid or humanoid.Health <= 0 then return false end
-
-    local plr = Players:GetPlayerFromCharacter(char)
-    if not plr or plr == player then return false end
-
-    return GetRoleSafe(plr) == "Murderer"
-end
-
---==================================================
--- FIND MURDERER INSIDE FOV (ใกล้กลางจอสุด)
---==================================================
-
-local function GetMurdererInsideFOV()
-    local cam = workspace.CurrentCamera
-    if not cam then return nil end
-
-    local closestTarget = nil
-    local shortestDistance = math.huge
-
-    local center = Vector2.new(
-        cam.ViewportSize.X / 2,
-        cam.ViewportSize.Y / 2
-    )
-
+local function getMurdererRoot()
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= player and plr.Character then
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
             local root = plr.Character:FindFirstChild("HumanoidRootPart")
 
-            if root and IsValidMurdererTarget(root) then
-                local screenPos, visible = cam:WorldToViewportPoint(root.Position)
-
-                if visible then
-                    local targetPos = Vector2.new(screenPos.X, screenPos.Y)
-                    local distance = (targetPos - center).Magnitude
-
-                    if distance <= CalculateFOVRadius()
-                        and distance < shortestDistance then
-                        shortestDistance = distance
-                        closestTarget = root
-                    end
+            if root and hum and hum.Health > 0 and getRole(plr) == "Murderer" then
+                -- ถ้าเปิดโหมดล็อคเฉพาะในวง FOV ค่อยเช็คตรงนี้
+                if not FOV_CONFIG.LockInsideFOVOnly or IsInsideFOV(root.Position) then
+                    return root
                 end
             end
         end
     end
-
-    return closestTarget
+    return nil
 end
 
 --==================================================
--- UPDATE FOV CIRCLE
+-- MAIN LOOP (ล็อคกล้อง + วาดวง FOV ใน RenderStepped เดียว)
 --==================================================
 
-local function UpdateFOVCircle()
+local aimlockConnection
+aimlockConnection = RunService.RenderStepped:Connect(function()
     local cam = workspace.CurrentCamera
-    if not cam then
-        FOVCircle.Visible = false
-        return
-    end
 
-    local viewport = cam.ViewportSize
-    FOVCircle.Position = Vector2.new(viewport.X / 2, viewport.Y / 2)
-    FOVCircle.Radius = CalculateFOVRadius()
-    FOVCircle.Thickness = FOV_CONFIG.Thickness
-    FOVCircle.Color = FOV_CONFIG.Color
-    FOVCircle.Visible = (AIMLOCK == true) and FOV_CONFIG.Enabled
-end
-
---==================================================
--- UPDATE AIMLOCK (ล็อคกล้องจริง)
---==================================================
-
-local function UpdateAimlock()
-    UpdateFOVCircle()
-
-    if AIMLOCK ~= true then
-        LOCK_TARGET = nil
-        return
-    end
-
-    local cam = workspace.CurrentCamera
-    if not cam then return end
-
-    -- 1) เช็คเป้าหมายที่ล็อคอยู่ก่อน: ถ้ายังเป็นฆาตกร ยังไม่ตาย ให้ล็อคต่อ (Sticky lock)
-    if not IsValidMurdererTarget(LOCK_TARGET) then
-        LOCK_TARGET = nil
-    end
-
-    -- 2) ถ้าเป้าหมายเดิมหลุดออกจาก FOV ให้เลือกเป้าหมายใหม่ที่ใกล้กลางจอแทน
-    if LOCK_TARGET and not IsInsideFOV(LOCK_TARGET.Position) then
-        local newTarget = GetMurdererInsideFOV()
-        LOCK_TARGET = newTarget or LOCK_TARGET
-    end
-
-    -- 3) ยังไม่มีเป้า -> หาจากใน FOV
-    if not LOCK_TARGET then
-        LOCK_TARGET = GetMurdererInsideFOV()
-    end
-
-    if not LOCK_TARGET then return end
-
-    -- 4) เล็งกล้องไปที่เป้าหมาย
-    local char = LOCK_TARGET.Parent
-    local aimPart = char:FindFirstChild(FOV_CONFIG.AimPart) or LOCK_TARGET
-    local aimPos = aimPart.Position
-
-    local targetCFrame = CFrame.new(cam.CFrame.Position, aimPos)
-
-    if FOV_CONFIG.Smooth >= 1 then
-        cam.CFrame = targetCFrame
+    -- วาดวง FOV
+    if cam then
+        local viewport = cam.ViewportSize
+        FOVCircle.Position = Vector2.new(viewport.X / 2, viewport.Y / 2)
+        FOVCircle.Radius = CalculateFOVRadius()
+        FOVCircle.Visible = (AIMLOCK == true) and FOV_CONFIG.Enabled
     else
-        cam.CFrame = cam.CFrame:Lerp(targetCFrame, FOV_CONFIG.Smooth)
+        FOVCircle.Visible = false
     end
-end
 
---==================================================
--- RENDER CONNECTION
--- ใช้ priority สูงกว่ากล้อง default เพื่อกันโดนเขียนทับ
---==================================================
+    -- ล็อคกล้อง (ตรรกะเดิมของคุณที่ล็อคติด)
+    if AIMLOCK then
+        if not LOCK_TARGET or not LOCK_TARGET.Parent then
+            LOCK_TARGET = getMurdererRoot()
+        end
 
-local AIMLOCK_BINDING = "KuoAimlockLock"
+        -- เช็คเพิ่มว่าเป้าหมายยังไม่ตาย
+        if LOCK_TARGET and LOCK_TARGET.Parent then
+            local hum = LOCK_TARGET.Parent:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health <= 0 then
+                LOCK_TARGET = getMurdererRoot()
+            end
+        end
 
-RunService:BindToRenderStep(
-    AIMLOCK_BINDING,
-    Enum.RenderPriority.Camera.Value + 1,
-    UpdateAimlock
-)
-
-local FOVConnection = RunService.RenderStepped:Connect(function()
-    if not AIMLOCK then
-        UpdateFOVCircle() -- คอยซ่อนวงกลมตอนปิด
+        if LOCK_TARGET and LOCK_TARGET.Parent and cam then
+            local char = LOCK_TARGET.Parent
+            local aimPart = char:FindFirstChild(FOV_CONFIG.AimPart) or LOCK_TARGET
+            cam.CFrame = CFrame.new(cam.CFrame.Position, aimPart.Position)
+        end
+    else
+        LOCK_TARGET = nil
     end
 end)
 
@@ -1709,20 +1588,15 @@ end)
 --==================================================
 
 Env.KuoFOVCleanup = function()
-    pcall(function()
-        RunService:UnbindFromRenderStep(AIMLOCK_BINDING)
-    end)
-
-    if FOVConnection then
-        FOVConnection:Disconnect()
+    if aimlockConnection then
+        aimlockConnection:Disconnect()
+        aimlockConnection = nil
     end
-
     if FOVCircle then
         FOVCircle.Visible = false
         pcall(function() FOVCircle:Remove() end)
     end
 end
-
 -- =========================  
 -- 🔪 AUTO KNIFE + AUTO EQUIP (FINAL FIX)  
 -- =========================  
