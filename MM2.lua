@@ -1451,25 +1451,304 @@ end)
 -- =========================  
 -- AIMLOCK  
 -- =========================  
-local function getMurdererRoot()  
-for _, plr in ipairs(Players:GetPlayers()) do  
-if plr ~= player and plr.Character and getRole(plr) == "Murderer" then  
-return plr.Character:FindFirstChild("HumanoidRootPart")  
-end  
-end  
-end  
-  
-RunService.RenderStepped:Connect(function()  
-if AIMLOCK then  
-if not LOCK_TARGET or not LOCK_TARGET.Parent then  
-LOCK_TARGET = getMurdererRoot()  
-end  
-local cam = workspace.CurrentCamera  
-if LOCK_TARGET then  
-cam.CFrame = CFrame.new(cam.CFrame.Position, LOCK_TARGET.Position)  
-end  
-end  
-end)  
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local Env = getgenv()
+
+--==================================================
+-- CONFIGURATION
+--==================================================
+
+AIMLOCK = AIMLOCK or false
+
+local FOV_CONFIG = {
+
+    Enabled = true,
+
+    -- RESPONSIVE SCALE
+    Scale = 0.18,
+
+    MinRadius = 45,
+    MaxRadius = 180,
+
+    -- APPEARANCE
+    Thickness = 2,
+
+    Color = Color3.fromRGB(
+        170, 0, 255
+    ),
+
+    Transparency = 1,
+
+    Filled = false,
+
+    NumSides = 64,
+
+}
+
+--==================================================
+-- CLEANUP PREVIOUS FOV
+--==================================================
+
+if Env.KuoFOVCleanup then
+
+    pcall(function()
+        Env.KuoFOVCleanup()
+    end)
+
+end
+
+--==================================================
+-- CALCULATE RESPONSIVE RADIUS
+--==================================================
+
+local function CalculateFOVRadius()
+
+    local cam = workspace.CurrentCamera
+
+    if not cam then
+        return FOV_CONFIG.MinRadius
+    end
+
+    local viewport = cam.ViewportSize
+
+    local shortestSide = math.min(
+        viewport.X,
+        viewport.Y
+    )
+
+    local radius =
+        shortestSide * FOV_CONFIG.Scale
+
+    return math.clamp(
+        radius,
+        FOV_CONFIG.MinRadius,
+        FOV_CONFIG.MaxRadius
+    )
+
+end
+
+--==================================================
+-- CREATE FOV CIRCLE
+--==================================================
+
+local FOVCircle = Drawing.new("Circle")
+
+FOVCircle.Visible = false
+
+FOVCircle.Radius =
+    FOV_CONFIG.MinRadius
+
+FOVCircle.Thickness =
+    FOV_CONFIG.Thickness
+
+FOVCircle.NumSides =
+    FOV_CONFIG.NumSides
+
+FOVCircle.Color =
+    FOV_CONFIG.Color
+
+FOVCircle.Transparency =
+    FOV_CONFIG.Transparency
+
+FOVCircle.Filled =
+    FOV_CONFIG.Filled
+
+--==================================================
+-- CHECK TARGET INSIDE FOV
+--==================================================
+
+local function IsInsideFOV(worldPosition)
+
+    local cam = workspace.CurrentCamera
+
+    if not cam then
+        return false
+    end
+
+    local screenPos, visible =
+        cam:WorldToViewportPoint(
+            worldPosition
+        )
+
+    if not visible then
+        return false
+    end
+
+    local center = Vector2.new(
+        cam.ViewportSize.X / 2,
+        cam.ViewportSize.Y / 2
+    )
+
+    local targetPos = Vector2.new(
+        screenPos.X,
+        screenPos.Y
+    )
+
+    local distance =
+        (targetPos - center).Magnitude
+
+    return distance <= CalculateFOVRadius()
+
+end
+
+--==================================================
+-- FIND MURDERER INSIDE FOV
+--==================================================
+
+local function GetMurdererInsideFOV()
+
+    local cam = workspace.CurrentCamera
+
+    if not cam then
+        return nil
+    end
+
+    local closestTarget = nil
+
+    local shortestDistance =
+        math.huge
+
+    local center = Vector2.new(
+        cam.ViewportSize.X / 2,
+        cam.ViewportSize.Y / 2
+    )
+
+    for _, plr in ipairs(
+        Players:GetPlayers()
+    ) do
+
+        if plr ~= player
+        and plr.Character then
+
+            local root =
+                plr.Character:FindFirstChild(
+                    "HumanoidRootPart"
+                )
+
+            local humanoid =
+                plr.Character:FindFirstChildOfClass(
+                    "Humanoid"
+                )
+
+            if root
+            and humanoid
+            and humanoid.Health > 0
+            and getRole(plr) == "Murderer" then
+
+                local screenPos, visible =
+                    cam:WorldToViewportPoint(
+                        root.Position
+                    )
+
+                if visible then
+
+                    local targetPos = Vector2.new(
+                        screenPos.X,
+                        screenPos.Y
+                    )
+
+                    local distance =
+                        (targetPos - center).Magnitude
+
+                    if distance <= CalculateFOVRadius()
+                    and distance < shortestDistance then
+
+                        shortestDistance = distance
+
+                        closestTarget = root
+
+                    end
+
+                end
+
+            end
+
+        end
+
+    end
+
+    return closestTarget
+
+end
+
+--==================================================
+-- UPDATE FOV
+--==================================================
+
+local function UpdateFOVCircle()
+
+    local cam = workspace.CurrentCamera
+
+    if not cam then
+
+        FOVCircle.Visible = false
+
+        return
+
+    end
+
+    local viewport = cam.ViewportSize
+
+    FOVCircle.Position = Vector2.new(
+        viewport.X / 2,
+        viewport.Y / 2
+    )
+
+    FOVCircle.Radius =
+        CalculateFOVRadius()
+
+    FOVCircle.Thickness =
+        FOV_CONFIG.Thickness
+
+    FOVCircle.Color =
+        FOV_CONFIG.Color
+
+    FOVCircle.Visible =
+        AIMLOCK == true
+        and FOV_CONFIG.Enabled
+
+end
+
+--==================================================
+-- RENDER CONNECTION
+--==================================================
+
+local FOVConnection =
+    RunService.RenderStepped:Connect(
+        function()
+
+            UpdateFOVCircle()
+
+        end
+    )
+
+--==================================================
+-- CLEANUP
+--==================================================
+
+Env.KuoFOVCleanup = function()
+
+    if FOVConnection then
+
+        FOVConnection:Disconnect()
+
+    end
+
+    if FOVCircle then
+
+        FOVCircle.Visible = false
+
+        pcall(function()
+            FOVCircle:Remove()
+        end)
+
+    end
+
+end
   
 -- =========================  
 -- 🔪 AUTO KNIFE + AUTO EQUIP (FINAL FIX)  
@@ -2642,9 +2921,15 @@ Home:Toggle({
 	
 Home:Toggle({Title="Auto Warp Gun",Desc="วาร์ปเก็บปืน",Callback=function(v) AUTO_WARP_GUN=v end})  
 Home:Toggle({Title="Infinite Jump",Desc="กระโดดไม่จำกัด",Callback=function(v) INFINITE_JUMP=v end})  
-Home:Toggle({Title="NoClip",Desc="ทะลุกำแพง",Callback=function(v) NOCLIP=v end})  
-  
-Combat:Toggle({Title="Aim Lock",Desc="ล็อคฆาตกร",Callback=function(v) AIMLOCK=v LOCK_TARGET=nil end})  
+Home:Toggle({Title="NoClip",Desc="ทะลุกำแพง",Callback=function(v) NOCLIP=v end})    
+Combat:Toggle({
+    Title = "Aim Lock",
+    Desc = "ล็อคฆาตกร+FOV",
+    Callback = function(v)
+        AIMLOCK = v
+        LOCK_TARGET = nil
+    end
+})
 Combat:Toggle({Title="Auto Shoot",Desc="ยิงออโต้",Callback=function(v) AUTO_SHOOT=v end})  
 Combat:Toggle({  
 Title="Auto Knife",  
