@@ -509,611 +509,630 @@ RunService.RenderStepped:Connect(function()
 	end
 end)
   
--- =========================  
--- CLEAN OLD CONNECTION  
--- =========================  
-getgenv().KuoESPConnections =  
-getgenv().KuoESPConnections or {}  
-  
-for _,c in pairs(  
-getgenv().KuoESPConnections  
-) do  
-pcall(function()  
-c:Disconnect()  
-end)  
-end  
-  
-table.clear(getgenv().KuoESPConnections)  
-  
--- =========================  
--- SERVICES  
--- =========================  
-local Players =  
-game:GetService("Players")  
-  
-local RunService =  
-game:GetService("RunService")  
-  
-local Camera =  
-workspace.CurrentCamera  
-  
-local player =  
-Players.LocalPlayer  
-  
-ESP_ENABLED =  
-ESP_ENABLED or false  
-  
--- =========================  
--- SETTINGS  
--- =========================  
-local ESP_CONFIG = {  
-  
-MaxDistance = math.huge,    
-  
-ShowNames = true,    
-ShowDistance = true,    
-ShowTracer = true,    
-ShowHealth = true,    
-  
--- 🔥 PLAYER COLOR    
-Highlight = true,    
-  
-FillTransparency = 0.55,    
-OutlineTransparency = 0,  
-  
-}  
-  
--- =========================  
--- ROLE COLORS  
--- =========================  
-local ROLE_COLORS = {  
-  
-Murderer =    
-    Color3.fromRGB(255,0,0),    
-  
-Sheriff =    
-    Color3.fromRGB(0,170,255),    
-  
-Innocent =    
-    Color3.fromRGB(0,255,120),  
-  
-}  
-  
--- =========================  
--- ROLE CACHE  
--- =========================  
-local RoleCache = {}  
-  
--- =========================  
--- UPDATE ROLE  
--- =========================  
-local function updateRole(plr)  
-  
-local role = "Innocent"    
-  
-local char =    
-    plr.Character    
-  
-local bp =    
-    plr:FindFirstChild("Backpack")    
-  
-local function checkContainer(container)    
-  
-    if not container then    
-        return nil    
-    end    
-  
-    for _,tool in ipairs(    
-        container:GetChildren()    
-    ) do    
-  
-        if tool:IsA("Tool") then    
-  
-            local name =    
-                string.lower(tool.Name)    
-  
-            if name == "knife"    
-            or name:find("knife") then    
-  
-                return "Murderer"    
-            end    
-  
-            if name == "gun"    
-            or name:find("gun")    
-            or name:find("revolver") then    
-  
-                return "Sheriff"    
-            end    
-        end    
-    end    
-end    
-  
-local charRole =    
-    checkContainer(char)    
-  
-if charRole then    
-  
-    role = charRole    
-  
-else    
-  
-    local bpRole =    
-        checkContainer(bp)    
-  
-    if bpRole then    
-        role = bpRole    
-    end    
-end    
-  
-RoleCache[plr] = role  
-  
-end  
-  
--- =========================  
--- GET ROLE  
--- =========================  
-local function getRole(plr)  
-  
-return RoleCache[plr]    
-    or "Innocent"  
-  
-end  
-  
--- =========================  
--- ESP CACHE  
--- =========================  
-local ESPCache = {}  
-  
--- =========================  
--- CREATE DRAWINGS  
--- =========================  
-local function createDrawings(plr)  
-  
-if ESPCache[plr] then    
-    return ESPCache[plr]    
-end    
-  
-local cache = {}    
-  
--- 🏷️ NAME    
-cache.Name =    
-    Drawing.new("Text")    
-  
-cache.Name.Center = true    
-cache.Name.Size = 16    
-cache.Name.Outline = true    
-cache.Name.Font = 2    
-  
--- 📏 DISTANCE    
-cache.Distance =    
-    Drawing.new("Text")    
-  
-cache.Distance.Center = true    
-cache.Distance.Size = 13    
-cache.Distance.Outline = true    
-cache.Distance.Font = 2    
-  
--- ❤️ HEALTH    
-cache.Health =    
-    Drawing.new("Text")    
-  
-cache.Health.Center = true    
-cache.Health.Size = 13    
-cache.Health.Outline = true    
-cache.Health.Font = 2    
-  
--- 👀 TRACER    
-cache.Tracer =    
-    Drawing.new("Line")    
-  
-cache.Tracer.Thickness = 1.2    
-  
-ESPCache[plr] = cache    
-  
-return cache  
-  
-end  
-  
--- =========================  
--- HIDE DRAWINGS  
--- =========================  
-local function hideDrawings(cache)  
-  
-if not cache then    
-    return    
-end    
-  
-for _,v in pairs(cache) do    
-    v.Visible = false    
-end  
-  
-end  
-  
--- =========================  
--- REMOVE HIGHLIGHT  
--- =========================  
-local function removeHighlight(char)  
-  
-if not char then    
-    return    
-end    
-  
-local hl =    
-    char:FindFirstChild("KuoHL")    
-  
-if hl then    
-    hl:Destroy()    
-end  
-  
-end  
-  
--- =========================  
--- CREATE HIGHLIGHT  
--- =========================  
-local function createHighlight(  
-char,  
-color  
-)  
-  
-if not ESP_CONFIG.Highlight then    
-    return    
-end    
-  
-local hl =    
-    char:FindFirstChild("KuoHL")    
-  
-if not hl then    
-  
-    hl = Instance.new("Highlight")    
-  
-    hl.Name = "KuoHL"    
-  
-    hl.DepthMode =    
-        Enum.HighlightDepthMode.AlwaysOnTop    
-  
-    hl.Parent = char    
-end    
-  
-hl.FillTransparency =    
-    ESP_CONFIG.FillTransparency    
-  
-hl.OutlineTransparency =    
-    ESP_CONFIG.OutlineTransparency    
-  
-hl.FillColor = color    
-hl.OutlineColor = color  
-  
-end  
-  
--- =========================  
--- REMOVE ESP  
--- =========================  
-local function removeESP(plr)  
-  
-local cache =    
-    ESPCache[plr]    
-  
-if cache then    
-  
-    hideDrawings(cache)    
-  
-    for _,obj in pairs(cache) do    
-        pcall(function()    
-            obj:Remove()    
-        end)    
-    end    
-end    
-  
-ESPCache[plr] = nil    
-  
-if plr.Character then    
-    removeHighlight(plr.Character)    
-end  
-  
-end  
-  
--- =========================  
--- UPDATE ESP  
--- =========================  
-local function updateESP(plr)  
-  
-if plr == player then    
-    return    
-end    
-  
-local char =    
-    plr.Character    
-  
-if not char then    
-    removeESP(plr)    
-    return    
-end    
-  
-local root =    
-    char:FindFirstChild(    
-        "HumanoidRootPart"    
-    )    
-  
-local humanoid =    
-    char:FindFirstChild(    
-        "Humanoid"    
-    )    
-  
-if not root    
-or not humanoid    
-or humanoid.Health <= 0 then    
-  
-    removeESP(plr)    
-    return    
-end    
-  
--- 🔥 ESP OFF = ลบทุกอย่าง    
-if not ESP_ENABLED then    
-  
-    local cache =    
-        ESPCache[plr]    
-  
-    if cache then    
-        hideDrawings(cache)    
-    end    
-  
-    removeHighlight(char)    
-  
-    return    
-end    
-  
-local pos,visible =    
-    Camera:WorldToViewportPoint(    
-        root.Position    
-    )    
-  
-local cache =    
-    createDrawings(plr)    
-  
-if not visible then    
-  
-    hideDrawings(cache)    
-  
-    removeHighlight(char)    
-  
-    return    
-end    
-  
-local role =    
-    getRole(plr)    
-  
-local color =    
-    ROLE_COLORS[role]    
-  
-local distance =    
-    (root.Position    
-    - Camera.CFrame.Position).Magnitude    
-  
--- 🔥 PLAYER COLOR    
-createHighlight(char, color)    
-  
--- =========================    
--- NAME    
--- =========================    
-cache.Name.Visible =    
-    ESP_CONFIG.ShowNames    
-  
-cache.Name.Text =    
-    "["..role.."] "..plr.Name    
-  
-cache.Name.Position =    
-    Vector2.new(    
-        pos.X,    
-        pos.Y - 35    
-    )    
-  
-cache.Name.Color =    
-    color    
-  
--- =========================    
--- DISTANCE    
--- =========================    
-cache.Distance.Visible =    
-    ESP_CONFIG.ShowDistance    
-  
-cache.Distance.Text =    
-    math.floor(distance)    
-    .."m"    
-  
-cache.Distance.Position =    
-    Vector2.new(    
-        pos.X,    
-        pos.Y + 18    
-    )    
-  
-cache.Distance.Color =    
-    color    
-  
--- =========================    
--- HEALTH    
--- =========================    
-cache.Health.Visible =    
-    ESP_CONFIG.ShowHealth    
-  
-cache.Health.Text =    
-    math.floor(humanoid.Health)    
-    .." HP"    
-  
-cache.Health.Position =    
-    Vector2.new(    
-        pos.X,    
-        pos.Y + 34    
-    )    
-  
-cache.Health.Color =    
-    Color3.fromRGB(0,255,0)    
-  
--- =========================    
--- TRACER    
--- =========================    
-cache.Tracer.Visible =    
-    ESP_CONFIG.ShowTracer    
-  
-cache.Tracer.From =    
-    Vector2.new(    
-        Camera.ViewportSize.X / 2,    
-        Camera.ViewportSize.Y    
-    )    
-  
-cache.Tracer.To =    
-    Vector2.new(    
-        pos.X,    
-        pos.Y    
-    )    
-  
-cache.Tracer.Color =    
-    color  
-  
-end  
-  
--- =========================  
--- PLAYER SETUP  
--- =========================  
-local function setupPlayer(plr)  
-  
-if plr == player then    
-    return    
-end    
-  
-updateRole(plr)    
-  
--- CHARACTER ADDED    
-table.insert(    
-    getgenv().KuoESPConnections,    
-  
-    plr.CharacterAdded:Connect(    
-        function(char)    
-  
-            task.wait(0.2)    
-  
-            updateRole(plr)    
-  
-            char.ChildAdded:Connect(    
-                function(obj)    
-  
-                    if obj:IsA("Tool") then    
-                        updateRole(plr)    
-                    end    
-                end    
-            )    
-  
-            char.ChildRemoved:Connect(    
-                function(obj)    
-  
-                    if obj:IsA("Tool") then    
-                        updateRole(plr)    
-                    end    
-                end    
-            )    
-  
-            if ESP_ENABLED then    
-                updateESP(plr)    
-            end    
-        end    
-    )    
-)    
-  
--- CHARACTER REMOVING    
-table.insert(    
-    getgenv().KuoESPConnections,    
-  
-    plr.CharacterRemoving:Connect(    
-        function()    
-            removeESP(plr)    
-        end    
-    )    
-)    
-  
--- BACKPACK    
-local bp =    
-    plr:WaitForChild("Backpack")    
-  
-table.insert(    
-    getgenv().KuoESPConnections,    
-  
-    bp.ChildAdded:Connect(    
-        function(obj)    
-  
-            if obj:IsA("Tool") then    
-                updateRole(plr)    
-            end    
-        end    
-    )    
-)    
-  
-table.insert(    
-    getgenv().KuoESPConnections,    
-  
-    bp.ChildRemoved:Connect(    
-        function(obj)    
-  
-            if obj:IsA("Tool") then    
-                updateRole(plr)    
-            end    
-        end    
-    )    
-)  
-  
-end  
-  
--- =========================  
--- INIT PLAYERS  
--- =========================  
-for _,plr in ipairs(  
-Players:GetPlayers()  
-) do  
-setupPlayer(plr)  
-end  
-  
--- PLAYER ADDED  
-table.insert(  
-getgenv().KuoESPConnections,  
-  
-Players.PlayerAdded:Connect(    
-    setupPlayer    
-)  
-  
-)  
-  
--- PLAYER REMOVED  
-table.insert(  
-getgenv().KuoESPConnections,  
-  
-Players.PlayerRemoving:Connect(    
-    removeESP    
-)  
-  
-)  
-  
--- =========================  
--- MAIN LOOP  
--- =========================  
-table.insert(  
-getgenv().KuoESPConnections,  
-  
-RunService.RenderStepped:Connect(    
-    function()    
-  
-        for _,plr in ipairs(    
-            Players:GetPlayers()    
-        ) do    
-  
-            pcall(function()    
-  
-                updateRole(plr)    
-                updateESP(plr)    
-  
-            end)    
-        end    
-    end    
-)  
-  
-)  
+--==================================================
+-- CLEANUP PREVIOUS INSTANCE (ESP)
+--==================================================
+
+local Env = getgenv()
+
+Env.KuoESPRunning = false
+
+if Env.KuoESPConnections then
+    for _, connection in ipairs(Env.KuoESPConnections) do
+        pcall(function()
+            connection:Disconnect()
+        end)
+    end
+end
+
+if Env.KuoESPPlayerConnections then
+    for _, connections in pairs(Env.KuoESPPlayerConnections) do
+        for _, connection in ipairs(connections) do
+            pcall(function()
+                connection:Disconnect()
+            end)
+        end
+    end
+end
+
+Env.KuoESPConnections = {}
+Env.KuoESPPlayerConnections = {}
+Env.KuoESPRunning = true
+
+--==================================================
+-- SERVICES
+--==================================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LocalPlayer = Players.LocalPlayer
+
+--==================================================
+-- CONFIGURATION
+--==================================================
+
+ESP_ENABLED = ESP_ENABLED or false
+
+local ESP_CONFIG = {
+    MaxDistance = math.huge,
+
+    ShowNames = true,
+    ShowDistance = true,
+    ShowTracer = true,
+    ShowHealth = true,
+
+    Highlight = true,
+
+    FillTransparency = 0.55,
+    OutlineTransparency = 0,
+
+    RoleUpdateInterval = 0.5,
+}
+
+--==================================================
+-- ROLE COLORS
+--==================================================
+
+local ROLE_COLORS = {
+    Murderer = Color3.fromRGB(255, 0, 0),
+    Sheriff = Color3.fromRGB(0, 170, 255),
+    Hero = Color3.fromRGB(255, 200, 0),
+    Innocent = Color3.fromRGB(0, 255, 120),
+}
+
+--==================================================
+-- ROLE CACHE
+--==================================================
+
+local RoleCache = {}
+
+local function GetPlayerRole(plr)
+    if not plr then
+        return "Innocent"
+    end
+
+    return RoleCache[plr.Name] or "Innocent"
+end
+
+--==================================================
+-- GET ROLE DATA
+--==================================================
+
+local function GetPlayerData()
+    local remote = ReplicatedStorage:FindFirstChild(
+        "GetPlayerData",
+        true
+    )
+
+    if not remote or not remote:IsA("RemoteFunction") then
+        return nil
+    end
+
+    local success, data = pcall(function()
+        return remote:InvokeServer()
+    end)
+
+    if success and type(data) == "table" then
+        return data
+    end
+
+    return nil
+end
+
+--==================================================
+-- ROLE UPDATE LOOP
+--==================================================
+
+task.spawn(function()
+
+    while Env.KuoESPRunning do
+
+        task.wait(ESP_CONFIG.RoleUpdateInterval)
+
+        if not Env.KuoESPRunning then
+            break
+        end
+
+        local data = GetPlayerData()
+
+        if data then
+
+            local newCache = {}
+
+            for plrName, plrData in pairs(data) do
+
+                if type(plrData) == "table"
+                and not plrData.Dead then
+
+                    local role = plrData.Role
+
+                    if type(role) == "string"
+                    and ROLE_COLORS[role] then
+
+                        newCache[plrName] = role
+
+                    end
+                end
+            end
+
+            RoleCache = newCache
+        end
+    end
+end)
+
+--==================================================
+-- GET ROLE COLORS
+--==================================================
+
+local function GetRoleColor(plr)
+
+    local role = GetPlayerRole(plr)
+
+    return ROLE_COLORS[role]
+        or ROLE_COLORS.Innocent
+
+end
+
+--==================================================
+-- ESP CACHE
+--==================================================
+
+local ESPCache = {}
+
+--==================================================
+-- CREATE DRAWINGS
+--==================================================
+
+local function CreateDrawings(plr)
+
+    if ESPCache[plr] then
+        return ESPCache[plr]
+    end
+
+    local cache = {}
+
+    cache.Name = Drawing.new("Text")
+    cache.Name.Center = true
+    cache.Name.Size = 16
+    cache.Name.Outline = true
+    cache.Name.Font = 2
+
+    cache.Distance = Drawing.new("Text")
+    cache.Distance.Center = true
+    cache.Distance.Size = 13
+    cache.Distance.Outline = true
+    cache.Distance.Font = 2
+
+    cache.Health = Drawing.new("Text")
+    cache.Health.Center = true
+    cache.Health.Size = 13
+    cache.Health.Outline = true
+    cache.Health.Font = 2
+
+    cache.Tracer = Drawing.new("Line")
+    cache.Tracer.Thickness = 1.2
+
+    ESPCache[plr] = cache
+
+    return cache
+end
+
+--==================================================
+-- HIDE DRAWINGS
+--==================================================
+
+local function HideDrawings(cache)
+
+    if not cache then
+        return
+    end
+
+    for _, obj in pairs(cache) do
+        obj.Visible = false
+    end
+end
+
+--==================================================
+-- REMOVE HIGHLIGHT
+--==================================================
+
+local function RemoveHighlight(char)
+
+    if not char then
+        return
+    end
+
+    local highlight = char:FindFirstChild("KuoHL")
+
+    if highlight then
+        highlight:Destroy()
+    end
+end
+
+--==================================================
+-- CREATE HIGHLIGHT
+--==================================================
+
+local function CreateHighlight(char, color)
+
+    if not ESP_CONFIG.Highlight then
+        RemoveHighlight(char)
+        return
+    end
+
+    local highlight = char:FindFirstChild("KuoHL")
+
+    if not highlight then
+
+        highlight = Instance.new("Highlight")
+
+        highlight.Name = "KuoHL"
+
+        highlight.DepthMode =
+            Enum.HighlightDepthMode.AlwaysOnTop
+
+        highlight.Parent = char
+    end
+
+    highlight.FillTransparency =
+        ESP_CONFIG.FillTransparency
+
+    highlight.OutlineTransparency =
+        ESP_CONFIG.OutlineTransparency
+
+    highlight.FillColor = color
+    highlight.OutlineColor = color
+
+end
+
+--==================================================
+-- REMOVE ESP
+--==================================================
+
+local function RemoveESP(plr)
+
+    local cache = ESPCache[plr]
+
+    if cache then
+
+        HideDrawings(cache)
+
+        for _, obj in pairs(cache) do
+
+            pcall(function()
+                obj:Remove()
+            end)
+
+        end
+    end
+
+    ESPCache[plr] = nil
+
+    if plr.Character then
+        RemoveHighlight(plr.Character)
+    end
+
+end
+
+--==================================================
+-- UPDATE ESP
+--==================================================
+
+local function UpdateESP(plr)
+
+    if plr == LocalPlayer then
+        return
+    end
+
+    local char = plr.Character
+
+    if not char then
+        RemoveESP(plr)
+        return
+    end
+
+    local root = char:FindFirstChild(
+        "HumanoidRootPart"
+    )
+
+    local humanoid = char:FindFirstChildOfClass(
+        "Humanoid"
+    )
+
+    if not root or not humanoid
+    or humanoid.Health <= 0 then
+
+        RemoveESP(plr)
+        return
+    end
+
+    -- ESP DISABLED
+
+    if not ESP_ENABLED then
+
+        local cache = ESPCache[plr]
+
+        if cache then
+            HideDrawings(cache)
+        end
+
+        RemoveHighlight(char)
+
+        return
+    end
+
+    -- CAMERA
+
+    local Camera = workspace.CurrentCamera
+
+    if not Camera then
+        return
+    end
+
+    local distance = (
+        root.Position - Camera.CFrame.Position
+    ).Magnitude
+
+    if distance > ESP_CONFIG.MaxDistance then
+
+        local cache = ESPCache[plr]
+
+        if cache then
+            HideDrawings(cache)
+        end
+
+        RemoveHighlight(char)
+
+        return
+    end
+
+    local pos, visible =
+        Camera:WorldToViewportPoint(root.Position)
+
+    local cache = CreateDrawings(plr)
+
+    if not visible then
+
+        HideDrawings(cache)
+        RemoveHighlight(char)
+
+        return
+    end
+
+    -- ROLE
+
+    local role = GetPlayerRole(plr)
+
+    local color = GetRoleColor(plr)
+
+    -- HIGHLIGHT
+
+    CreateHighlight(char, color)
+
+    --==================================================
+    -- NAME
+    --==================================================
+
+    cache.Name.Visible = ESP_CONFIG.ShowNames
+
+    cache.Name.Text =
+        "[" .. role .. "] " .. plr.Name
+
+    cache.Name.Position = Vector2.new(
+        pos.X,
+        pos.Y - 35
+    )
+
+    cache.Name.Color = color
+
+    --==================================================
+    -- DISTANCE
+    --==================================================
+
+    cache.Distance.Visible =
+        ESP_CONFIG.ShowDistance
+
+    cache.Distance.Text =
+        math.floor(distance) .. "m"
+
+    cache.Distance.Position = Vector2.new(
+        pos.X,
+        pos.Y + 18
+    )
+
+    cache.Distance.Color = color
+
+    --==================================================
+    -- HEALTH
+    --==================================================
+
+    cache.Health.Visible =
+        ESP_CONFIG.ShowHealth
+
+    cache.Health.Text =
+        math.floor(humanoid.Health) .. " HP"
+
+    cache.Health.Position = Vector2.new(
+        pos.X,
+        pos.Y + 34
+    )
+
+    cache.Health.Color =
+        Color3.fromRGB(0, 255, 0)
+
+    --==================================================
+    -- TRACER
+    --==================================================
+
+    cache.Tracer.Visible =
+        ESP_CONFIG.ShowTracer
+
+    cache.Tracer.From = Vector2.new(
+        Camera.ViewportSize.X / 2,
+        Camera.ViewportSize.Y
+    )
+
+    cache.Tracer.To = Vector2.new(
+        pos.X,
+        pos.Y
+    )
+
+    cache.Tracer.Color = color
+
+end
+
+--==================================================
+-- PLAYER CONNECTIONS
+--==================================================
+
+local function DisconnectPlayer(plr)
+
+    local connections =
+        Env.KuoESPPlayerConnections[plr]
+
+    if connections then
+
+        for _, connection in ipairs(connections) do
+
+            pcall(function()
+                connection:Disconnect()
+            end)
+
+        end
+
+    end
+
+    Env.KuoESPPlayerConnections[plr] = nil
+
+end
+
+--==================================================
+-- SETUP PLAYER
+--==================================================
+
+local function SetupPlayer(plr)
+
+    if plr == LocalPlayer then
+        return
+    end
+
+    if Env.KuoESPPlayerConnections[plr] then
+        return
+    end
+
+    local connections = {}
+
+    Env.KuoESPPlayerConnections[plr] =
+        connections
+
+    -- CHARACTER ADDED
+
+    table.insert(
+        connections,
+
+        plr.CharacterAdded:Connect(function()
+
+            if not Env.KuoESPRunning then
+                return
+            end
+
+            task.wait(0.2)
+
+            if ESP_ENABLED then
+                pcall(function()
+                    UpdateESP(plr)
+                end)
+            end
+
+        end)
+    )
+
+    -- CHARACTER REMOVING
+
+    table.insert(
+        connections,
+
+        plr.CharacterRemoving:Connect(function()
+
+            RemoveESP(plr)
+
+        end)
+    )
+
+end
+
+--==================================================
+-- INITIALIZE PLAYERS
+--==================================================
+
+for _, plr in ipairs(Players:GetPlayers()) do
+    SetupPlayer(plr)
+end
+
+--==================================================
+-- PLAYER ADDED
+--==================================================
+
+table.insert(
+    Env.KuoESPConnections,
+
+    Players.PlayerAdded:Connect(function(plr)
+
+        SetupPlayer(plr)
+
+    end)
+)
+
+--==================================================
+-- PLAYER REMOVING
+--==================================================
+
+table.insert(
+    Env.KuoESPConnections,
+
+    Players.PlayerRemoving:Connect(function(plr)
+
+        RemoveESP(plr)
+
+        DisconnectPlayer(plr)
+
+        RoleCache[plr.Name] = nil
+
+    end)
+)
+
+--==================================================
+-- MAIN RENDER LOOP
+--==================================================
+
+table.insert(
+    Env.KuoESPConnections,
+
+    RunService.RenderStepped:Connect(function()
+
+        if not Env.KuoESPRunning then
+            return
+        end
+
+        for _, plr in ipairs(Players:GetPlayers()) do
+
+            if plr ~= LocalPlayer then
+
+                pcall(function()
+
+                    UpdateESP(plr)
+
+                end)
+
+            end
+
+        end
+
+    end)
+)
+   
 -- =========================  
 -- 🔫 GUN ESP  
 -- =========================  
