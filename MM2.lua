@@ -1201,78 +1201,170 @@ end
   
 end)  
 
--- =========================
--- AUTO GRAB GUN 
--- =========================
 
+--==================================
+-- AUTO GRAB GUN
+--==================================
+
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local GetPlayerDataRemote = ReplicatedStorage:FindFirstChild('GetPlayerData', true)
 
-getgenv().AutoGrabGunSession = (getgenv().AutoGrabGunSession or 0) + 1
-local agbSession = getgenv().AutoGrabGunSession
+local p = Players.LocalPlayer
 
-local cachedGrabRole = nil
+--==================================================
+-- STATE / EXECUTE PROTECTION
+--==================================================
+
+getgenv().AutoGrabGunState =
+    getgenv().AutoGrabGunState or {
+        Enabled = false
+    }
+
+local state = getgenv().AutoGrabGunState
+
+getgenv().AutoGrabGunSession =
+    (getgenv().AutoGrabGunSession or 0) + 1
+
+local session = getgenv().AutoGrabGunSession
+
+--==================================================
+-- REMOTE
+--==================================================
+
+local GetPlayerData =
+    ReplicatedStorage:FindFirstChild("GetPlayerData", true)
+
+--==================================================
+-- ROLE CACHE
+--==================================================
+
+local cachedRole = nil
+
 task.spawn(function()
-    while getgenv().AutoGrabGunSession == agbSession do
+
+    while getgenv().AutoGrabGunSession == session do
+
         local ok, data = pcall(function()
-            if GetPlayerDataRemote then
-                return GetPlayerDataRemote:InvokeServer()
+
+            if GetPlayerData then
+                return GetPlayerData:InvokeServer()
             end
+
             return nil
+
         end)
 
-        if ok and type(data) == 'table' then
+        if ok and type(data) == "table" then
+
             local info = data[p.Name]
-            cachedGrabRole = info and info.Role or nil
+            cachedRole = info and info.Role or nil
+
         end
 
         task.wait(0.5)
+
     end
+
 end)
 
-local function findMapForGun()
+--==================================================
+-- FIND MAP
+--==================================================
+
+local function findmap()
+
     for _, obj in ipairs(workspace:GetChildren()) do
-        if obj:GetAttribute('MapID') then
+
+        if obj:GetAttribute("MapID") then
             return obj
         end
+
     end
+
     return nil
+
 end
 
-local function getDroppedGun()
-    local map = findMapForGun()
+--==================================================
+-- FIND GUN DROP
+--==================================================
+
+local function getGunDrop()
+
+    local map = findmap()
+
     if map then
-        local gun = map:FindFirstChild('GunDrop')
-        if gun then return gun end
+
+        local gun = map:FindFirstChild("GunDrop")
+
+        if gun then
+            return gun
+        end
+
     end
-    return workspace:FindFirstChild('GunDrop', true)
+
+    return workspace:FindFirstChild("GunDrop", true)
+
 end
+
+--==================================================
+-- GRAB GUN
+--==================================================
+
+local function grabGun()
+
+    if not AUTO_Grab_GUN then return end
+    if not p:GetAttribute("Alive") then return end
+
+    local role = cachedRole
+
+    if role == "Murderer" then
+        return
+    end
+
+    local gun = getGunDrop()
+
+    if not gun then return end
+
+    local touchInterest =
+        gun:FindFirstChild("TouchInterest")
+
+    local character = p.Character
+
+    local hrp = character and
+        character:FindFirstChild("HumanoidRootPart")
+
+    if touchInterest and hrp and
+        typeof(firetouchinterest) == "function" then
+
+        pcall(function()
+
+            firetouchinterest(hrp, gun, 0)
+            firetouchinterest(hrp, gun, 1)
+
+        end)
+
+    end
+
+end
+
+--==================================================
+-- MAIN LOOP
+--==================================================
 
 task.spawn(function()
-    while getgenv().AutoGrabGunSession == agbSession do
+
+    while getgenv().AutoGrabGunSession == session do
+
         RunService.Heartbeat:Wait()
 
         if AUTO_Grab_GUN then
-            pcall(function()
-                if not p:GetAttribute('Alive') then return end
-
-                local role = cachedGrabRole
-                if role == 'Murderer' then return end
-
-                local gun = getDroppedGun()
-                if not gun then return end
-
-                local touchInterest = gun:FindFirstChild('TouchInterest')
-                local hrp = p.Character and p.Character:FindFirstChild('HumanoidRootPart')
-
-                if touchInterest and hrp and typeof(firetouchinterest) == 'function' then
-                    firetouchinterest(hrp, gun, 0)
-                    firetouchinterest(hrp, gun, 1)
-                end
-            end)
+            grabGun()
         end
+
     end
+
 end)
 
 -- =========================  
@@ -2958,9 +3050,18 @@ Home:Toggle({
 	Callback = function(v)
 		setFly(v)
 	end
-})
-	
-Home:Toggle({Title="Auto Grab Gun",Desc="ดึงปืนเข้าตัว",Callback=function(v) AUTO_Grab_GUN=v end})  
+})	
+Home:Toggle({
+    Title = "Auto Grab Gun",
+    Desc = "ดึงปืนเข้าตัว",
+    Callback = function(v)
+
+        AUTO_Grab_GUN = v
+
+        state.Enabled = v
+
+    end
+})  
 Home:Toggle({Title="Infinite Jump",Desc="กระโดดไม่จำกัด",Callback=function(v) INFINITE_JUMP=v end})  
 Home:Toggle({Title="NoClip",Desc="ทะลุกำแพง",Callback=function(v) NOCLIP=v end})    
 Combat:Toggle({
