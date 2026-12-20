@@ -42,7 +42,7 @@ local root = character:WaitForChild("HumanoidRootPart")
 local speed = 60
 local walkSpeed = 16
 local ESP_ENABLED = false  
-local AUTO_WARP_GUN = false  
+local AUTO_Grab_GUN = false  
 local INFINITE_JUMP = false  
 local AIMLOCK = false  
 local LOCK_TARGET = nil  
@@ -60,8 +60,7 @@ local lastKnifeEquip = 0
 local lastGunEquip = 0  
 local gotGunThisRound = false  
 local wasInvisibleBeforeWarp = false
-local invisible = false -- shared state for Auto Warp Gun and Invisible Mode
-local SAFE_DISTANCE_GUN = 2  
+local invisible = false
 local GunESP = false  
 local Shot_AURA = false  
 local Custom = false
@@ -1201,113 +1200,81 @@ while task.wait(0.2) do
 end  
   
 end)  
-  
--- =========================  
--- 🚀 AUTO WARP GUN  
--- =========================  
-  
--- 🔍 หา Murderer  
-local function getMurderer()  
-for _, plr in ipairs(game.Players:GetPlayers()) do  
-if plr ~= game.Players.LocalPlayer and plr.Character then  
-if getRole(plr) == "Murderer" then  
-return plr  
-end  
-end  
-end  
-end  
-  
--- 🔍 เช็คปืนร่วงจริง  
-local function isDroppedGun(gun)  
-if not gun then return false end  
-  
-local parent = gun.Parent  
-if not parent then return false end  
-  
-if parent:FindFirstChild("Humanoid") then return false end  
-if parent:IsA("Backpack") then return false end  
-  
-return gun:IsDescendantOf(workspace)  
-  
-end  
-  
--- 🧠 เช็คว่าปลอดภัยไหม  
-local function isSafeToWarp(gunPart)  
-local murderer = getMurderer()  
-if not murderer or not murderer.Character then return true end  
-  
-local mRoot = murderer.Character:FindFirstChild("HumanoidRootPart")  
-if not mRoot then return true end  
-  
-local dist = (mRoot.Position - gunPart.Position).Magnitude  
-  
--- ❌ ใกล้เกิน = อันตราย  
-if dist < SAFE_DISTANCE_GUN then  
-return false  
-end  
-  
-return true  
-  
-end  
-  
--- 🔁 LOOP  
-task.spawn(function()  
-while task.wait(0.2) do  
-if not AUTO_WARP_GUN then continue end  
-  
-local player = game.Players.LocalPlayer  
-local char = player.Character  
-local hrp = char and char:FindFirstChild("HumanoidRootPart")  
-if not hrp then continue end  
-  
-local gun = workspace:FindFirstChild("GunDrop", true)  
-or workspace:FindFirstChild("Gun", true)  
-  
-if not isDroppedGun(gun) then  
-gotGunThisRound = false  
-continue  
-end  
-  
-if gotGunThisRound then continue end  
-  
-local targetPart = gun:IsA("BasePart") and gun  
-or gun:FindFirstChildWhichIsA("BasePart", true)  
-  
-if not targetPart then continue end  
-  
--- 🧠 เช็คความปลอดภัย  
-if not isSafeToWarp(targetPart) then  
-continue -- ❌ ไม่วาร์ป  
-end  
-  
-gotGunThisRound = true  
-  
-local oldPos = hrp.CFrame  
-  
--- 👻 ปิด Invisible  
-wasInvisibleBeforeWarp = invisible  
-if wasInvisibleBeforeWarp then  
-applyInvisible(false)  
-task.wait(0.05)  
-end  
-  
--- 🚀 วาร์ป  
-hrp.CFrame = targetPart.CFrame  
-task.wait(0.15)  
-  
--- 🔙 กลับ  
-hrp.CFrame = oldPos  
-  
--- 👻 เปิดกลับ  
-if wasInvisibleBeforeWarp then  
-task.wait(0.05)  
-applyInvisible(true)  
-end  
-  
-end  
-  
-end)  
-  
+
+-- =========================
+-- AUTO GRAB GUN 
+-- =========================
+
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local GetPlayerDataRemote = ReplicatedStorage:FindFirstChild('GetPlayerData', true)
+
+getgenv().AutoGrabGunSession = (getgenv().AutoGrabGunSession or 0) + 1
+local agbSession = getgenv().AutoGrabGunSession
+
+local cachedGrabRole = nil
+task.spawn(function()
+    while getgenv().AutoGrabGunSession == agbSession do
+        local ok, data = pcall(function()
+            if GetPlayerDataRemote then
+                return GetPlayerDataRemote:InvokeServer()
+            end
+            return nil
+        end)
+
+        if ok and type(data) == 'table' then
+            local info = data[p.Name]
+            cachedGrabRole = info and info.Role or nil
+        end
+
+        task.wait(0.5)
+    end
+end)
+
+local function findMapForGun()
+    for _, obj in ipairs(workspace:GetChildren()) do
+        if obj:GetAttribute('MapID') then
+            return obj
+        end
+    end
+    return nil
+end
+
+local function getDroppedGun()
+    local map = findMapForGun()
+    if map then
+        local gun = map:FindFirstChild('GunDrop')
+        if gun then return gun end
+    end
+    return workspace:FindFirstChild('GunDrop', true)
+end
+
+task.spawn(function()
+    while getgenv().AutoGrabGunSession == agbSession do
+        RunService.Heartbeat:Wait()
+
+        if AUTO_Grab_GUN then
+            pcall(function()
+                if not p:GetAttribute('Alive') then return end
+
+                local role = cachedGrabRole
+                if role == 'Murderer' then return end
+
+                local gun = getDroppedGun()
+                if not gun then return end
+
+                local touchInterest = gun:FindFirstChild('TouchInterest')
+                local hrp = p.Character and p.Character:FindFirstChild('HumanoidRootPart')
+
+                if touchInterest and hrp and typeof(firetouchinterest) == 'function' then
+                    firetouchinterest(hrp, gun, 0)
+                    firetouchinterest(hrp, gun, 1)
+                end
+            end)
+        end
+    end
+end)
+
 -- =========================  
 -- 🔫 AUTO GUN SYSTEM (FULL + 50/50 AIM)  
 -- =========================  
@@ -2993,7 +2960,7 @@ Home:Toggle({
 	end
 })
 	
-Home:Toggle({Title="Auto Warp Gun",Desc="วาร์ปเก็บปืน",Callback=function(v) AUTO_WARP_GUN=v end})  
+Home:Toggle({Title="Auto Grab Gun",Desc="ดึงปืนเข้าตัว",Callback=function(v) AUTO_Grab_GUN=v end})  
 Home:Toggle({Title="Infinite Jump",Desc="กระโดดไม่จำกัด",Callback=function(v) INFINITE_JUMP=v end})  
 Home:Toggle({Title="NoClip",Desc="ทะลุกำแพง",Callback=function(v) NOCLIP=v end})    
 Combat:Toggle({
