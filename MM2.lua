@@ -58,8 +58,6 @@ local AUTO_LEECH_MURDER = false
 local LOOP_DELAY = 0.1  
 local lastKnifeEquip = 0  
 local lastGunEquip = 0  
-local gotGunThisRound = false  
-local wasInvisibleBeforeWarp = false
 local invisible = false
 local GunESP = false  
 local Shot_AURA = false  
@@ -3251,7 +3249,7 @@ player.CharacterAdded:Connect(function(char)
 end)
   
 Home:AddSlider({
-	Name = "Adjust flight speed",
+	Name = "Fly speed",
 	Min = 1,
 	Max = 200,
 	Default = 60,
