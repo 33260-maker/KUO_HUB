@@ -1015,21 +1015,17 @@ function Responsive:Update()
 			)
 		end
 	end
-	self:UpdateWindow()
+	-- MainScale is the sole owner of the top-level window scale/position.
+	-- Responsive updates child geometry only, avoiding competing window writes.
 	self:UpdateLayouts()
 	self:UpdateScrolls()
 	self:UpdatePositions()
-	if self.Window then
-		self:ApplySafeArea(self.Window)
-		self:KeepInside(self.Window)
-	end
 	-- ApplyThemePalette owns visual colors/transparency. Avoid overwriting
 	-- preset/custom RGB values during responsive updates.
 end
 
 function Responsive:SetWindow(Window)
 	self.Window = Window
-	self:UpdateWindow()
 end
 
 function Responsive:UpdateWindow()
@@ -1127,10 +1123,9 @@ end
 
 function Responsive:Scan(Object)
 	if not Object then return end
-	self:RegisterPosition(Object)
-	self:RefreshPosition(Object)
 	if Object:IsA("GuiObject") then
 		self:RegisterPosition(Object)
+		self:RefreshPosition(Object)
 	end
 	if Object:IsA("Frame") then
 		self:RegisterTheme(Object, "Background")
@@ -1892,8 +1887,41 @@ function KuoHub:MakeWindow(config)
 			[ColorKey(previousPalette.Button)] = palette.Button,
 		}
 		ActivePalette = palette
+		local paletteSources = {
+			{Color3.fromRGB(190,70,255), palette.Accent},
+			{Color3.fromRGB(225,135,255), palette.Light},
+			{Color3.fromRGB(115,45,150), palette.Dark},
+			{Color3.fromRGB(85,25,120), palette.Selected},
+			{Color3.fromRGB(48,25,64), palette.Hover},
+			{Color3.fromRGB(38,20,52), palette.Group},
+			{Color3.fromRGB(24,18,32), palette.Button},
+			{Color3.fromRGB(24,24,32), palette.Button},
+			{Color3.fromRGB(125,25,205), palette.Accent},
+			{previousPalette.Accent, palette.Accent},
+			{previousPalette.Light, palette.Light},
+			{previousPalette.Dark, palette.Dark},
+			{previousPalette.Selected, palette.Selected},
+			{previousPalette.Hover, palette.Hover},
+			{previousPalette.Group, palette.Group},
+			{previousPalette.Button, palette.Button},
+		}
 		local function recolor(color)
-			return replacements[ColorKey(color)] or color
+			local exact = replacements[ColorKey(color)]
+			if exact then return exact end
+			local bestColor, bestDistance = nil, math.huge
+			for _, entry in ipairs(paletteSources) do
+				local source = entry[1]
+				local dr = (color.R - source.R) * 255
+				local dg = (color.G - source.G) * 255
+				local db = (color.B - source.B) * 255
+				local distance = math.sqrt(dr*dr + dg*dg + db*db)
+				if distance < bestDistance then
+					bestDistance = distance
+					bestColor = entry[2]
+				end
+			end
+			-- Avoid recoloring unrelated neutral colors.
+			return bestDistance <= 38 and bestColor or color
 		end
 		Main.BackgroundColor3 = Color3.fromRGB(15,15,15)
 		Stroke.Color = palette.Accent
@@ -2148,7 +2176,7 @@ function KuoHub:MakeWindow(config)
 	ConfirmText.Position = UDim2.new(0,10,0,35)
 	ConfirmText.BackgroundTransparency = 1
 	ConfirmText.TextWrapped = true
-	ConfirmText.Text = "Do you want to close KuoHub?\\nคุณต้องการปิด KuoHub หรือไม่?"
+	ConfirmText.Text = "Do you want to close KuoHub?\nคุณต้องการปิด KuoHub หรือไม่?"
 	ConfirmText.Font = Enum.Font.Gotham
 	ConfirmText.TextSize = 13
 	ConfirmText.TextColor3 = Color3.fromRGB(200,200,200)
@@ -2249,17 +2277,29 @@ function KuoHub:MakeWindow(config)
 	-- =========================
 	-- Responsive Setup
 	-- =========================
+	local scaleUpdatePending = false
 	local function UpdateScale()
-		Responsive:Update()
-		local camera = workspace.CurrentCamera
-		if camera and MainScale then
-			local viewport = camera.ViewportSize
-			local fitX = (viewport.X - 16) / ExpandedWindowSize.X.Offset
-			local fitY = (viewport.Y - 16) / ExpandedWindowSize.Y.Offset
-			MainScale.Scale = math.clamp(math.min(Responsive.Scale, fitX, fitY), 0.35, 1)
-		end
-		Main.Position = ClampWindowPosition(Main.Position)
-		targetPos = ClampWindowPosition(targetPos)
+		if scaleUpdatePending then return end
+		scaleUpdatePending = true
+		task.defer(function()
+			scaleUpdatePending = false
+			if not Main or not Main.Parent or not MainScale then return end
+			Responsive:Update()
+			local camera = workspace.CurrentCamera
+			if camera then
+				local viewport = camera.ViewportSize
+				local fitX = (viewport.X - 16) / ExpandedWindowSize.X.Offset
+				local fitY = (viewport.Y - 16) / ExpandedWindowSize.Y.Offset
+				MainScale.Scale = math.clamp(math.min(Responsive.Scale, fitX, fitY), 0.35, 1)
+			end
+			-- Clamp once after UIScale has settled for this frame.
+			task.defer(function()
+				if Main and Main.Parent then
+					Main.Position = ClampWindowPosition(Main.Position)
+					targetPos = ClampWindowPosition(targetPos)
+				end
+			end)
+		end)
 	end
 	
 	local Camera = workspace.CurrentCamera
@@ -2332,7 +2372,7 @@ function KuoHub:MakeWindow(config)
 			if child:IsA("TextButton") and child.Visible then
 				local h = child:GetAttribute("KuoHeight") or 38
 				local indent = child:GetAttribute("KuoIndent") or 0
-				local isGroup = string.find(child.Name, "MainTab", 1, true) ~= nil
+				local isGroup = child:GetAttribute("KuoIsGroup") == true
 				local width = isGroup and 112 or 116
 				if indent > 6 then width = 108 end
 				child.Position = UDim2.new(0, x, 0, 3)
@@ -2381,14 +2421,14 @@ function KuoHub:MakeWindow(config)
 			local windowH = Page.AbsoluteWindowSize.Y / sc
 			Page.CanvasSize = UDim2.new(0, 0, 0, math.max(contentH, windowH))
 		end
-		Layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		TrackWindowConnection(Layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 			task.defer(UpdatePageCanvas)
-		end)
-		Page.ChildAdded:Connect(function() task.defer(UpdatePageCanvas) end)
-		Page.ChildRemoved:Connect(function() task.defer(UpdatePageCanvas) end)
-		MainScale:GetPropertyChangedSignal("Scale"):Connect(function()
+		end))
+		TrackWindowConnection(Page.ChildAdded:Connect(function() task.defer(UpdatePageCanvas) end))
+		TrackWindowConnection(Page.ChildRemoved:Connect(function() task.defer(UpdatePageCanvas) end))
+		TrackWindowConnection(MainScale:GetPropertyChangedSignal("Scale"):Connect(function()
 			task.defer(UpdatePageCanvas)
-		end)
+		end))
 		task.defer(UpdatePageCanvas)
 		
 		-- TAB BUTTON
@@ -2888,9 +2928,6 @@ function KuoHub:MakeWindow(config)
 			end)
 
 			render()
-			if config.Callback then
-				task.spawn(config.Callback, value)
-			end
 
 			return {
 				Set = function(_, newValue, fireCallback)
@@ -3144,6 +3181,7 @@ function KuoHub:MakeWindow(config)
 		local group = {Name = name, Tabs = {}, Expanded = true}
 		local Header = Instance.new("TextButton")
 		Header.Name = name .. "MainTab"
+		Header:SetAttribute("KuoIsGroup", true)
 		Header.Parent = Side
 		Header.Text = "  ▾  " .. name
 		Header.TextXAlignment = Enum.TextXAlignment.Left
