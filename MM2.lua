@@ -1,7 +1,7 @@
-local KuoHub = loadstring(game:HttpGet("https://raw.githubusercontent.com/33260-maker/ITKuo/refs/heads/main/KuoHub-GUI.lua"))()
+local KuoHub = loadstring(game:HttpGet("https://raw.githubusercontent.com/33260-maker/KUO_HUB/refs/heads/main/KuoHub-ui.lua"))()
 
 local Window = KuoHub:MakeWindow({
-    Title = "Kuo Hub | MM2 [Beta]",
+    Title = "Kuo Hub | MM2",
 })
 
 Window:AddMinimizeButton({
