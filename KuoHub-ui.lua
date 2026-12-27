@@ -1023,7 +1023,8 @@ function Responsive:Update()
 		self:ApplySafeArea(self.Window)
 		self:KeepInside(self.Window)
 	end
-	self:UpdateTheme()
+	-- ApplyThemePalette owns visual colors/transparency. Avoid overwriting
+	-- preset/custom RGB values during responsive updates.
 end
 
 function Responsive:SetWindow(Window)
@@ -1470,7 +1471,37 @@ function KuoHub:MakeWindow(config)
 	ScreenGui.IgnoreGuiInset = true
 	ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	ScreenGui.Parent = CoreGui
-	
+
+	local WindowConnections = {}
+	local function TrackWindowConnection(connection)
+		table.insert(WindowConnections, connection)
+		return connection
+	end
+	ScreenGui.Destroying:Connect(function()
+		for _, connection in ipairs(WindowConnections) do
+			if connection and connection.Connected then connection:Disconnect() end
+		end
+		table.clear(WindowConnections)
+	end)
+
+	-- Reuse the main ScreenGui for every notification.
+	local NotifyContainer = Instance.new("Frame")
+	NotifyContainer.Name = "Notifications"
+	NotifyContainer.Parent = ScreenGui
+	NotifyContainer.AnchorPoint = Vector2.new(1, 1)
+	NotifyContainer.Position = UDim2.new(1, -16, 1, -16)
+	NotifyContainer.Size = UDim2.fromOffset(280, 420)
+	NotifyContainer.BackgroundTransparency = 1
+	NotifyContainer.BorderSizePixel = 0
+	NotifyContainer.ZIndex = 500
+	local NotifyLayout = Instance.new("UIListLayout")
+	NotifyLayout.Parent = NotifyContainer
+	NotifyLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	NotifyLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+	NotifyLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+	NotifyLayout.Padding = UDim.new(0, 8)
+	local nextNotificationOrder = 0
+
 	-- MAIN
 	local Main = Instance.new("Frame", ScreenGui)
 	Main.Name = "Main"
@@ -1519,7 +1550,12 @@ function KuoHub:MakeWindow(config)
 		local camera = workspace.CurrentCamera
 		if not camera then return position end
 		local viewport = camera.ViewportSize
-		local size = Main.AbsoluteSize
+		-- Calculate from the current logical size and UIScale instead of
+		-- relying on AbsoluteSize during the same frame as a scale change.
+		local size = Vector2.new(
+			Main.Size.X.Offset * MainScale.Scale,
+			Main.Size.Y.Offset * MainScale.Scale
+		)
 		local margin = 8
 		local halfX = math.max(0, (viewport.X - size.X) / 2 - margin)
 		local halfY = math.max(0, (viewport.Y - size.Y) / 2 - margin)
@@ -1554,7 +1590,7 @@ function KuoHub:MakeWindow(config)
 		end
 	end)
 	
-	UIS.InputChanged:Connect(function(input)
+	TrackWindowConnection(UIS.InputChanged:Connect(function(input)
 		if dragging and input == dragInput then
 			local delta = input.Position - dragStart
 			targetPos = ClampWindowPosition(UDim2.new(
@@ -1562,17 +1598,17 @@ function KuoHub:MakeWindow(config)
 				0.5, startPos.Y.Offset + delta.Y
 			))
 		end
-	end)
+	end))
 	
 	local dragRenderConnection
-	dragRenderConnection = RunService.RenderStepped:Connect(function()
+	dragRenderConnection = TrackWindowConnection(RunService.RenderStepped:Connect(function()
 		if not Main or not Main.Parent then
 			dragRenderConnection:Disconnect()
 			return
 		end
 		targetPos = ClampWindowPosition(targetPos)
 		Main.Position = ClampWindowPosition(Main.Position:Lerp(targetPos, smoothness))
-	end)
+	end))
 	
 	-- TITLE + GRADIENT
 	local Title = Instance.new("TextLabel", Top)
@@ -2183,25 +2219,33 @@ function KuoHub:MakeWindow(config)
 	
 	-- Minimize Logic
 	local minimized = false
-	Minimize.MouseButton1Click:Connect(function()
+	local minimizeTransition = false
+	local ExpandedWindowSize = Main.Size
+	local MinimizedWindowSize = UDim2.fromOffset(ExpandedWindowSize.X.Offset, 45)
+	Minimize.Activated:Connect(function()
+		if minimizeTransition then return end
+		minimizeTransition = true
 		minimized = not minimized
 		Minimize.Text = minimized and "+" or "–"
 		if minimized then
-			TweenService:Create(Main, TweenInfo.new(0.3), {Size = UDim2.new(0,550,0,45)}):Play()
 			Side.Visible = false
-			if CurrentPage then
-				CurrentPage.Visible = false
-			end
+			if CurrentPage then CurrentPage.Visible = false end
 		else
-			TweenService:Create(Main, TweenInfo.new(0.3), {Size = UDim2.new(0,550,0,350)}):Play()
-			task.wait(0.15)
 			Side.Visible = true
-			if CurrentPage then
-				CurrentPage.Visible = true
-			end
+			if CurrentPage then CurrentPage.Visible = true end
 		end
+		local tween = TweenService:Create(Main, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = minimized and MinimizedWindowSize or ExpandedWindowSize
+		})
+		tween:Play()
+		tween.Completed:Wait()
+		if Main.Parent then
+			Main.Position = ClampWindowPosition(Main.Position)
+			targetPos = ClampWindowPosition(targetPos)
+		end
+		minimizeTransition = false
 	end)
-	
+
 	-- =========================
 	-- Responsive Setup
 	-- =========================
@@ -2210,8 +2254,8 @@ function KuoHub:MakeWindow(config)
 		local camera = workspace.CurrentCamera
 		if camera and MainScale then
 			local viewport = camera.ViewportSize
-			local fitX = (viewport.X - 16) / 550
-			local fitY = (viewport.Y - 16) / 350
+			local fitX = (viewport.X - 16) / ExpandedWindowSize.X.Offset
+			local fitY = (viewport.Y - 16) / ExpandedWindowSize.Y.Offset
 			MainScale.Scale = math.clamp(math.min(Responsive.Scale, fitX, fitY), 0.35, 1)
 		end
 		Main.Position = ClampWindowPosition(Main.Position)
@@ -2220,15 +2264,15 @@ function KuoHub:MakeWindow(config)
 	
 	local Camera = workspace.CurrentCamera
 	if Camera then
-		Camera:GetPropertyChangedSignal("ViewportSize"):Connect(UpdateScale)
+		TrackWindowConnection(Camera:GetPropertyChangedSignal("ViewportSize"):Connect(UpdateScale))
 	end
-	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+	TrackWindowConnection(workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
 		local cam = workspace.CurrentCamera
 		if cam then
-			cam:GetPropertyChangedSignal("ViewportSize"):Connect(UpdateScale)
+			TrackWindowConnection(cam:GetPropertyChangedSignal("ViewportSize"):Connect(UpdateScale))
 		end
 		UpdateScale()
-	end)
+	end))
 	
 	task.defer(UpdateScale)
 
@@ -2554,10 +2598,7 @@ function KuoHub:MakeWindow(config)
 				end)
 			end)
 
-			-- Preserve the original initialization callback behavior.
-			if config.Callback then
-				task.spawn(config.Callback, state)
-			end
+			-- Initial render is silent; Callback runs after interaction or Set(..., true).
 
 			return {
 				Set = function(_, newState, fireCallback)
@@ -2814,7 +2855,12 @@ function KuoHub:MakeWindow(config)
 				end
 			end)
 
-			UIS.InputChanged:Connect(function(input)
+			local sliderConnections = {}
+			local function trackSliderConnection(connection)
+				table.insert(sliderConnections, connection)
+				return connection
+			end
+			trackSliderConnection(UIS.InputChanged:Connect(function(input)
 				if not dragging then return end
 				if input.UserInputType == Enum.UserInputType.MouseMovement then
 					updateFromX(input.Position.X)
@@ -2822,15 +2868,23 @@ function KuoHub:MakeWindow(config)
 					and (activeTouch == nil or input == activeTouch) then
 					updateFromX(input.Position.X)
 				end
-			end)
+			end))
 
-			UIS.InputEnded:Connect(function(input)
+			trackSliderConnection(UIS.InputEnded:Connect(function(input)
 				if input.UserInputType == Enum.UserInputType.MouseButton1
 					or (input.UserInputType == Enum.UserInputType.Touch
 						and (activeTouch == nil or input == activeTouch)) then
 					dragging = false
 					activeTouch = nil
 				end
+			end))
+			Frame.Destroying:Connect(function()
+				dragging = false
+				activeTouch = nil
+				for _, connection in ipairs(sliderConnections) do
+					if connection.Connected then connection:Disconnect() end
+				end
+				table.clear(sliderConnections)
 			end)
 
 			render()
@@ -3168,17 +3222,21 @@ function KuoHub:MakeWindow(config)
 	
 	function Window:Notify(config)
 		config = config or {}
-		local Gui = Instance.new("ScreenGui")
-		Gui.Parent = CoreGui
-		Gui.ResetOnSpawn = false
-		Gui.Name = "KuoHubNotify"
-		
-		local Frame = Instance.new("Frame", Gui)
-		Frame.Size = UDim2.new(0,260,0,70)
-		Frame.Position = UDim2.new(1,-280,1,-90)
-		Frame.BackgroundColor3 = Color3.fromRGB(35,35,35)
+		if not ScreenGui.Parent then return end
+		nextNotificationOrder += 1
+		local Frame = Instance.new("Frame")
+		Frame.Name = "Notification_" .. tostring(nextNotificationOrder)
+		Frame.Parent = NotifyContainer
+		Frame.LayoutOrder = nextNotificationOrder
+		Frame.Size = UDim2.fromOffset(260, 70)
+		Frame.BackgroundColor3 = ActivePalette.Group or Color3.fromRGB(35,35,35)
+		Frame.BorderSizePixel = 0
+		Frame.ZIndex = 501
 		Instance.new("UICorner", Frame).CornerRadius = UDim.new(0,10)
-		
+		local Stroke = Instance.new("UIStroke", Frame)
+		Stroke.Color = ActivePalette.Accent
+		Stroke.Transparency = 0.35
+
 		local Title = Instance.new("TextLabel", Frame)
 		Title.Size = UDim2.new(1,-20,0,22)
 		Title.Position = UDim2.new(0,10,0,6)
@@ -3188,7 +3246,8 @@ function KuoHub:MakeWindow(config)
 		Title.TextColor3 = Color3.new(1,1,1)
 		Title.TextXAlignment = Enum.TextXAlignment.Left
 		Title.Text = config.Title or "Notification"
-		
+		Title.ZIndex = 502
+
 		local Desc = Instance.new("TextLabel", Frame)
 		Desc.Size = UDim2.new(1,-20,1,-30)
 		Desc.Position = UDim2.new(0,10,0,28)
@@ -3200,12 +3259,14 @@ function KuoHub:MakeWindow(config)
 		Desc.TextXAlignment = Enum.TextXAlignment.Left
 		Desc.TextYAlignment = Enum.TextYAlignment.Top
 		Desc.Text = config.Desc or ""
-		
-		task.delay(config.Time or 3, function()
-			Gui:Destroy()
+		Desc.ZIndex = 502
+
+		task.delay(math.max(0.1, tonumber(config.Time) or 3), function()
+			if Frame.Parent then Frame:Destroy() end
 		end)
+		return Frame
 	end
-	
+
 	function Window:AddMinimizeButton(config)
 		config = config or {}
 		local btn = Instance.new("ImageButton")
@@ -3232,8 +3293,13 @@ function KuoHub:MakeWindow(config)
 		end
 		
 		UpdateButtonSize()
+		local buttonConnections = {}
+		local function trackButtonConnection(connection)
+			table.insert(buttonConnections, connection)
+			return connection
+		end
 		if workspace.CurrentCamera then
-			workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(UpdateButtonSize)
+			trackButtonConnection(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(UpdateButtonSize))
 		end
 		
 		local Corner = Instance.new("UICorner")
@@ -3298,10 +3364,18 @@ function KuoHub:MakeWindow(config)
 			end
 		end)
 		
-		UIS.InputChanged:Connect(function(input)
+		trackButtonConnection(UIS.InputChanged:Connect(function(input)
 			if Dragging and input == DragInput then
 				Update(input)
 			end
+		end))
+
+		btn.Destroying:Connect(function()
+			Dragging = false
+			for _, connection in ipairs(buttonConnections) do
+				if connection.Connected then connection:Disconnect() end
+			end
+			table.clear(buttonConnections)
 		end)
 		
 		btn:GetPropertyChangedSignal("Position"):Connect(function()
@@ -3309,7 +3383,12 @@ function KuoHub:MakeWindow(config)
 		end)
 	end
 	
-		-- Expose Responsive via Window
+	function Window:Destroy()
+		if ScreenGui and ScreenGui.Parent then ScreenGui:Destroy() end
+		Responsive:Clear()
+	end
+
+	-- Expose Responsive via Window
 	Window.Responsive = Responsive
 	
 	return Window
